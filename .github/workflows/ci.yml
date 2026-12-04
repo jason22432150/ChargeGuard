@@ -94,3 +94,33 @@ jobs:
           PY
           if swift run --skip-build chargeguard-cli --diagnose --watch; then exit 1; fi
           if swift run --skip-build chargeguard-cli --log-events; then exit 1; fi
+      - name: P02 deterministic scenario acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --simulate list > "$RUNNER_TEMP/cg-scenarios.json"
+          "$cli" --simulate all > "$RUNNER_TEMP/cg-simulation.json"
+          "$cli" --simulate all > "$RUNNER_TEMP/cg-simulation-repeat.json"
+          cmp "$RUNNER_TEMP/cg-simulation.json" "$RUNNER_TEMP/cg-simulation-repeat.json"
+          "$cli" --simulate sleepWake > "$RUNNER_TEMP/cg-simulation-single.json"
+          python3 - <<'PY'
+          import os, json
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def load(name): return json.loads((root / name).read_text())
+          names = load("cg-scenarios.json")
+          reports = load("cg-simulation.json")
+          assert len(names) == len(reports) == 6
+          assert [r["scenario"] for r in reports] == names
+          for r in reports:
+              assert r["passed"] and r["simulated"] and not r["executionAuthorized"]
+              assert r["records"] and not r["violations"]
+              assert all(not s["executionAuthorized"] for s in r["records"])
+          assert load("cg-simulation-single.json") == [r for r in reports if r["scenario"] == "sleepWake"]
+          PY
+          for name in unknown; do
+            if "$cli" --simulate "$name"; then exit 1; fi
+          done
+          if "$cli" --simulate all --watch; then exit 1; fi
+          if "$cli" --mock charging --simulate all; then exit 1; fi

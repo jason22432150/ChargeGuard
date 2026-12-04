@@ -132,7 +132,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - ThermalController / SleepWakeController / ChargingController / DischargeController / MagSafeController：控制子系統。
 - SettingsStore / Localization / Diagnostics：本機設定、繁體中文及診斷。
 - 技術候選：Swift、AppKit / SwiftUI、IOKit、ServiceManagement、XPC。最低部署版本、授權、發行方式待決。
-- CLI（chargeguard-cli）列為候選擴充，不是已完成能力。
+- CLI（chargeguard-cli）已提供唯讀監測、診斷與內建純模擬情境，無硬體控制。
 
 ## 安全與驗收原則（初步提案）
 
@@ -152,7 +152,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 |---|---|---|
 | CG-P00 | 倉庫初始化、需求基準、技術可行性規劃 | 需求基準已建立；技術驗證待完成 |
 | CG-P01 | 原生專案骨架、唯讀監測、模擬後端、單元測試與 CI | 軟體基礎 CI #4 通過；實機待驗 |
-| CG-P02 | 純策略引擎與安全狀態機 | 進行中：設定與前置檢查 |
+| CG-P02 | 純策略引擎與安全狀態機 | 模擬策略與情境驗收已提交；以 P02-008 CI 為準 |
 | CG-P03 | Helper、IPC、權限及生命週期 | 待開始 |
 | CG-P04 | Intel / Apple Silicon 硬體控制可行性與實機驗證 | 待開始 |
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 待開始 |
@@ -168,4 +168,10 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 以上為先前公開資料研究的來源入口；本次倉庫初始化未重新查證每一項。原廠二進位、Helper 安裝包、IPC、SMC keys、最新版介面及不同機型行為尚未獨立驗證。歷史圖表、充電排程、暫時充至 100%、資料匯出、遠端控制等額外功能不屬於已確認原廠功能，未來另行評估。
 
-目前已具備 SwiftPM 唯讀 CLI、模擬監測、診斷與 CI（P01 CI #4 通過）；P02 開始建立純策略引擎。尚無圖形介面、實際充放電寫入或實機硬體驗證。詳見 [P02-001](docs/CG-P02-001-policy-foundation.md)。
+目前已具備 SwiftPM 唯讀 CLI、模擬監測、診斷與 CI（P01 CI #4 通過）；P02 純策略、安全協調器及情境驗收已提交。尚無圖形介面、實際充放電寫入或實機硬體驗證。詳見 [P02-008](docs/CG-P02-008-acceptance.md)。
+
+### 純模擬 CLI
+
+- `swift run chargeguard-cli --simulate list`：列出內建情境。
+- `swift run chargeguard-cli --simulate all`：執行全部情境，輸出可重現 JSON；不讀取真機，不修改電源設定。
+- `swift run chargeguard-cli --simulate sleepWake`：單獨驗證休眠復原情境。

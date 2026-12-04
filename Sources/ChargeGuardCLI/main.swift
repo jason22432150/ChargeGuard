@@ -16,8 +16,28 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Exclusive mock-only entry point. Never instantiate a system reader in this path.
+if args.first == "--simulate" {
+    guard args.count == 2 else { fail("Usage: --simulate list|all|SCENARIO") }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    do {
+        if args[1] == "list" {
+            try FileHandle.standardOutput.write(contentsOf: encoder.encode(SimulationScenario.allCases) + Data("\n".utf8))
+            exit(0)
+        }
+        let scenarios: [SimulationScenario]
+        if args[1] == "all" { scenarios = SimulationScenario.allCases }
+        else if let scenario = SimulationScenario(rawValue: args[1]) { scenarios = [scenario] }
+        else { fail("Unknown simulation scenario") }
+        let reports = scenarios.map(ScenarioRunner.run)
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(reports) + Data("\n".utf8))
+        exit(reports.allSatisfy { $0.passed } ? 0 : 1)
+    } catch { fail("Unable to output simulation report.", code: 1) }
 }
 var scenario: MockBatteryReader.Scenario?
 var watch = false
