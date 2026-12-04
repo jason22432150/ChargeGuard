@@ -152,3 +152,5 @@ jobs:
           if "$cli" --hardware --diagnose; then exit 1; fi
           if "$cli" --hardware --watch; then exit 1; fi
           if "$cli" --hardware --hardware; then exit 1; fi
+      - name: P04 hardware backend regression
+        run: swift test --skip-build --filter 'HardwareBackendTests|HardwareCompatibilityTests'

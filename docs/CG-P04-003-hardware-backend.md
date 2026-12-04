@@ -6,3 +6,6 @@
 - UUID bounded 256 per instance，不淘汰；replay 拒絕，容量滿阻止所有新命令。沒有 durable dedup、跨程序安全或 operation journal binding。clock invalid/regressed 鎖定。故障 fixture: reject before apply、ACK without apply、lost ACK after apply（uncertain/鎖定）、readback unavailable。無自動 retry/rollback；mock 容量耗盡或 fault 僅供驗證拒絕，不是可部署復原策略。
 - HardwareReadbackVerifier mock-only，matching backend/request/command/constraint、applied ID、revision>0、ACK acknowledged、post-ACK sample、10 秒 window、有效模擬 SOC/adapter、mode match。驗證只代表 fixture control state，不是實際獨立硬體證據；未接 OperationJournal/Runtime，不把 ACK 直接當 readback。所有 executionAuthorized=false。
 - 10 XCTest 方法：read-only default、explicit mock、force/restore/release、ACK without application、uncertain、rejection/readback unavailable、correlation/freshness、replay/clock、capacity、low SOC/constraint。預計總 218。正式控制、實體能力、簽章、原生 backend、復原仍待驗證。
+
+## P04-003 回歸補強
+原始提交 cd28131d12ddc1369b0b2a505f4fa6e6c0a54cd3 的 CI #29 (47387027847) 全步驟 success，218 XCTest 方法。此修正保留既有 typed contract：單筆 acknowledged request 必須有 matching post-ACK readback 才可提出下一筆；same timestamp 不清 pending；10 秒逾時、mismatch、rejected、uncertain 或 readback unavailable 鎖定 review。forcedBattery 期間禁止直接改充電 permission（先 restore）。容量測試改逐筆 readback。新增 2 regression 方法，預計累計 220；CI 另重跑 backend + compatibility。仍是單一序列化 caller 的 mock，沒有持久化、真實控制、安全復原或背景 watchdog；逾時依 caller 事件判定。拒絕不代表實體已安全。

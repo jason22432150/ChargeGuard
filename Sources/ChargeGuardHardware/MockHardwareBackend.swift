@@ -22,6 +22,7 @@ public final class MockHardwareBackend: BatteryBackend {
     private var applied: UUID?
     private var revision = 0
     private var reviewRequired = false
+    private var pending: (request: HardwareRequest, acknowledgement: HardwareAcknowledgement)?
 
     public init(snapshot: BatterySnapshot, simulationAllowed: Bool = false, fault: MockHardwareFault = .none) throws {
         guard snapshot.source == .mock else { throw HardwareError.invalidState }
@@ -36,6 +37,9 @@ public final class MockHardwareBackend: BatteryBackend {
             throw HardwareError.invalidClock
         }
         lastNow = now
+        if let pending, now - pending.acknowledgement.acknowledgedAt >= 10 {
+            reviewRequired = true
+        }
     }
 
     public func execute(_ request: HardwareRequest, now: TimeInterval) throws -> HardwareAcknowledgement {
@@ -43,6 +47,7 @@ public final class MockHardwareBackend: BatteryBackend {
         guard simulationAllowed else { throw HardwareError.simulationRequired }
         guard !reviewRequired else { throw HardwareError.reviewRequired }
         guard !seen.contains(request.id) else { throw HardwareError.replayedRequest }
+        guard pending == nil else { throw HardwareError.reviewRequired }
         guard seen.count < Self.maximumRequests else { throw HardwareError.capacityExceeded }
         seen.insert(request.id)
         guard initial.presence == .present, let soc = initial.chargePercent,
@@ -55,14 +60,23 @@ public final class MockHardwareBackend: BatteryBackend {
         }
         if request.command == .forceDischarge && soc <= 20 { throw HardwareError.invalidState }
         // Prevent charging while the fixture still owns forced battery supply.
-        if supply == .forcedBattery && request.command == .allowCharging { throw HardwareError.invalidState }
+        if supply == .forcedBattery && (request.command == .allowCharging || request.command == .inhibitCharging) {
+            throw HardwareError.invalidState
+        }
 
         func reply(_ status: HardwareAcknowledgementStatus) -> HardwareAcknowledgement {
             .init(requestID: request.id, backendID: id, command: request.command,
                   inhibitCharging: request.inhibitCharging, acknowledgedAt: now, status: status)
         }
-        if fault == .rejectBeforeApply { return reply(.rejected) }
-        if fault == .acknowledgeWithoutApplying { return reply(.acknowledged) }
+        if fault == .rejectBeforeApply {
+            reviewRequired = true
+            return reply(.rejected)
+        }
+        if fault == .acknowledgeWithoutApplying {
+            let ack = reply(.acknowledged)
+            pending = (request, ack)
+            return ack
+        }
 
         switch request.command {
         case .allowCharging:
@@ -85,16 +99,30 @@ public final class MockHardwareBackend: BatteryBackend {
             reviewRequired = true
             return reply(.uncertain)
         }
-        return reply(.acknowledged)
+        let ack = reply(.acknowledged)
+        pending = (request, ack)
+        return ack
     }
 
     public func readback(now: TimeInterval) throws -> HardwareReadback {
         try clock(now)
-        guard fault != .readbackUnavailable else { throw HardwareError.readbackUnavailable }
+        guard fault != .readbackUnavailable else {
+            reviewRequired = true
+            throw HardwareError.readbackUnavailable
+        }
         // The fixture reports the original telemetry separately from its
         // simulated control flags; it never fabricates a physical transition.
-        return .init(backendID: id, kind: kind, acquiredAt: now, snapshot: initial,
+        let observed = HardwareReadback(backendID: id, kind: kind, acquiredAt: now, snapshot: initial,
                      chargingPermission: permission, supplyMode: supply,
                      appliedRequestID: applied, revision: revision)
+        if let pending, now > pending.acknowledgement.acknowledgedAt {
+            if HardwareReadbackVerifier.confirms(pending.request, acknowledgement: pending.acknowledgement,
+                                                 readback: observed, now: now) {
+                self.pending = nil
+            } else {
+                reviewRequired = true
+            }
+        }
+        return observed
     }
 }

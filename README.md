@@ -184,3 +184,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - `swift run chargeguard-cli --hardware`：輸出唯讀硬體識別、候選後端與能力證據 JSON，不授權硬體操作。
 - `swift run chargeguard-cli --hardware --mock holding`：以模擬電池資料驗證相容性輸出；仍讀取本機 HostIdentity 作診斷，但不將模擬證據綁定到真機。
 - [CG-P04-002 相容性矩陣](docs/CG-P04-002-hardware-compatibility.md)
+
+- [CG-P04-003 硬體後端介面](docs/CG-P04-003-hardware-backend.md)：唯讀、模擬及獨立讀回；原始 CI #29 通過，回歸補強另驗，無實體控制。

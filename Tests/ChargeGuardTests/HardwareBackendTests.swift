@@ -113,14 +113,49 @@ final class HardwareBackendTests: XCTestCase {
         let backend = try mock()
         let first = HardwareRequest(command: .inhibitCharging)
         _ = try backend.execute(first, now: 0)
-        for _ in 1..<MockHardwareBackend.maximumRequests {
-            _ = try backend.execute(.init(command: .inhibitCharging), now: 0)
+        _ = try backend.readback(now: 1)
+        for i in 1..<MockHardwareBackend.maximumRequests {
+            _ = try backend.execute(.init(command: .inhibitCharging), now: Double(i * 2))
+            _ = try backend.readback(now: Double(i * 2 + 1))
         }
-        XCTAssertThrowsError(try backend.execute(.init(command: .restoreSystem), now: 1)) {
+        XCTAssertThrowsError(try backend.execute(.init(command: .restoreSystem), now: 600)) {
             XCTAssertEqual($0 as? HardwareError, .capacityExceeded)
         }
-        XCTAssertThrowsError(try backend.execute(first, now: 1)) {
+        XCTAssertThrowsError(try backend.execute(first, now: 600)) {
             XCTAssertEqual($0 as? HardwareError, .replayedRequest)
+        }
+    }
+    func testOutstandingOperationRequiresLaterReadback() throws {
+        let backend = try mock()
+        let first = HardwareRequest(command: .forceDischarge)
+        let ack = try backend.execute(first, now: 0)
+        let second = HardwareRequest(command: .restoreAdapter, inhibitCharging: true)
+        XCTAssertThrowsError(try backend.execute(second, now: 0))
+        let same = try backend.readback(now: 0)
+        XCTAssertFalse(HardwareReadbackVerifier.confirms(first, acknowledgement: ack, readback: same, now: 0))
+        XCTAssertThrowsError(try backend.execute(second, now: 0))
+        let fresh = try backend.readback(now: 1)
+        XCTAssertTrue(HardwareReadbackVerifier.confirms(first, acknowledgement: ack, readback: fresh, now: 1))
+        let next = try backend.execute(second, now: 2)
+        XCTAssertTrue(HardwareReadbackVerifier.confirms(second, acknowledgement: next,
+            readback: try backend.readback(now: 3), now: 3))
+    }
+    func testTimeoutAndFaultsLatchReview() throws {
+        let timed = try mock()
+        let request = HardwareRequest(command: .forceDischarge)
+        let ack = try timed.execute(request, now: 0)
+        let late = try timed.readback(now: 10)
+        XCTAssertFalse(HardwareReadbackVerifier.confirms(request, acknowledgement: ack, readback: late, now: 10))
+        XCTAssertThrowsError(try timed.execute(.init(command: .restoreSystem), now: 11)) {
+            XCTAssertEqual($0 as? HardwareError, .reviewRequired)
+        }
+        for fault in [MockHardwareFault.acknowledgeWithoutApplying, .rejectBeforeApply, .readbackUnavailable] {
+            let backend = try mock(fault)
+            _ = try backend.execute(.init(command: .forceDischarge), now: 0)
+            _ = try? backend.readback(now: 1)
+            XCTAssertThrowsError(try backend.execute(.init(command: .restoreSystem), now: 2)) {
+                XCTAssertEqual($0 as? HardwareError, .reviewRequired)
+            }
         }
     }
     func testLowBatteryAndThermalConstraint() throws {
