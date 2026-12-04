@@ -36,7 +36,12 @@ public struct SystemBatteryReader: BatteryReading {
                 fullMinutes: PowerSourceParser.integer(data[kIOPSTimeToFullChargeKey])
             )
         }
-        return PowerSourceParser.parse(entries, at: Date(), source: .ioPowerSources)
+        let basic = PowerSourceParser.parse(entries, at: Date(), source: .ioPowerSources)
+        guard let details = RegistryBatteryReader.read(basic: basic) else { return basic }
+        return BatterySnapshot(sampledAt: basic.sampledAt, source: basic.source,
+            presence: basic.presence, powerSource: basic.powerSource, chargePercent: basic.chargePercent,
+            isCharging: basic.isCharging, minutesToEmpty: basic.minutesToEmpty,
+            minutesToFull: basic.minutesToFull, details: details)
         #else
         return BatterySnapshot(sampledAt: Date(), source: .unsupported, presence: .unknown)
         #endif

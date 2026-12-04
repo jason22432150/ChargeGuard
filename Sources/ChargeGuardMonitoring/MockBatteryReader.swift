@@ -25,6 +25,20 @@ public struct MockBatteryReader: BatteryReading {
         case .invalid:
             entries = [.init(isInternal: true, isPresent: true, current: -1, maximum: 0)]
         }
-        return PowerSourceParser.parse(entries, at: Date(), source: .mock)
+        let basic = PowerSourceParser.parse(entries, at: Date(), source: .mock)
+        guard basic.presence == .present, scenario != .invalid else { return basic }
+        let mA = scenario == .charging ? 2000 : scenario == .discharging ? -1000 : 0
+        let data: [String: Any] = [
+            "DesignCapacity": 6000, "AppleRawMaxCapacity": 4800,
+            "AppleRawCurrentCapacity": Int((basic.chargePercent ?? 0) * 48),
+            "NominalChargeCapacity": 4900, "CycleCount": 250,
+            "Temperature": 3079, "Voltage": 12000, "InstantAmperage": mA
+        ]
+        let details = BatteryDetailsParser.parse([RegistryLayer(path: "mock", values: data)],
+                                                at: basic.sampledAt, basic: basic)
+        return BatterySnapshot(sampledAt: basic.sampledAt, source: basic.source,
+            presence: basic.presence, powerSource: basic.powerSource, chargePercent: basic.chargePercent,
+            isCharging: basic.isCharging, minutesToEmpty: basic.minutesToEmpty,
+            minutesToFull: basic.minutesToFull, details: details)
     }
 }
