@@ -38,6 +38,14 @@ public struct SleepMemory: Encodable, Equatable, Sendable {
     public fileprivate(set) var policyMemory = PolicyMemory()
     public fileprivate(set) var lastSettings: PolicySettings?
     public init() {}
+
+    // The coordinator owns restoration until explicit feedback AND a new observation.
+    internal func retainingRestoration() -> Self {
+        var copy = self
+        copy.policyMemory = PolicyMemory(settings: lastSettings, latch: .restoringAdapter,
+                                         thermal: policyMemory.thermal)
+        return copy
+    }
 }
 
 public struct SleepDecision: Encodable, Equatable, Sendable {
