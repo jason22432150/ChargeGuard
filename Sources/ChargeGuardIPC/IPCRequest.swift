@@ -43,15 +43,15 @@ public enum IPCDecodeResult: Sendable {
 }
 
 public enum IPCRequestCodec {
-    // Bound raw bytes before parsing. JSONSerialization collapses duplicate
-    // object members; byte-level duplicate rejection is a transport follow-up.
+    // Reject ambiguous keys and nested input before Foundation decoding.
     // No payload field is ever accepted as identity or authorization evidence.
     public static func decode(_ data: Data) -> IPCDecodeResult {
         guard !data.isEmpty else { return .rejection(.emptyRequest, requestID: nil) }
         guard data.count <= IPCProtocol.maximumRequestBytes else {
             return .rejection(.requestTooLarge, requestID: nil)
         }
-        guard let raw = try? JSONSerialization.jsonObject(with: data),
+        guard StrictJSON.validate(data, maximumDepth: 1),
+              let raw = try? JSONSerialization.jsonObject(with: data),
               let object = raw as? [String: Any],
               let idText = object["requestID"] as? String,
               let id = UUID(uuidString: idText), idText.count == 36 else {

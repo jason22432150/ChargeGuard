@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "ChargeGuardMonitoring", targets: ["ChargeGuardMonitoring"]),
         .library(name: "ChargeGuardIPC", targets: ["ChargeGuardIPC"]),
         .library(name: "ChargeGuardHelperCore", targets: ["ChargeGuardHelperCore"]),
+        .library(name: "ChargeGuardXPC", targets: ["ChargeGuardXPC"]),
         .executable(name: "chargeguard-cli", targets: ["ChargeGuardCLI"])
     ],
     targets: [
@@ -16,7 +17,8 @@ let package = Package(
         .target(name: "ChargeGuardMonitoring", dependencies: ["ChargeGuardCore"]),
         .target(name: "ChargeGuardIPC", dependencies: ["ChargeGuardCore"]),
         .target(name: "ChargeGuardHelperCore", dependencies: ["ChargeGuardCore", "ChargeGuardIPC", "ChargeGuardMonitoring"]),
+        .target(name: "ChargeGuardXPC", dependencies: ["ChargeGuardIPC", "ChargeGuardHelperCore"]),
         .executableTarget(name: "ChargeGuardCLI", dependencies: ["ChargeGuardCore", "ChargeGuardMonitoring"]),
-        .testTarget(name: "ChargeGuardTests", dependencies: ["ChargeGuardCore", "ChargeGuardMonitoring", "ChargeGuardIPC", "ChargeGuardHelperCore"])
+        .testTarget(name: "ChargeGuardTests", dependencies: ["ChargeGuardCore", "ChargeGuardMonitoring", "ChargeGuardIPC", "ChargeGuardHelperCore", "ChargeGuardXPC"])
     ]
 )

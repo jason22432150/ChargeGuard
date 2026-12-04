@@ -8,9 +8,11 @@ import ChargeGuardMonitoring
 // the host, never from incoming request data.
 public struct HelperService: Sendable {
     public let mode: HelperMode
+    private let anonymousXPC: Bool
 
-    public init(mode: HelperMode = .statusOnly) {
+    public init(mode: HelperMode = .statusOnly, anonymousXPC: Bool = false) {
         self.mode = mode
+        self.anonymousXPC = anonymousXPC
     }
 
     public func handle(_ data: Data) -> IPCResponse {
@@ -25,12 +27,12 @@ public struct HelperService: Sendable {
     public func handle(_ request: IPCRequest) -> IPCResponse {
         let id = request.requestID
         if request.command == .getStatus {
-            return .status(HelperStatus(mode: mode), requestID: id)
+            return .status(HelperStatus(mode: mode, anonymousXPC: anonymousXPC), requestID: id)
         }
         guard mode == .simulation else { return .failure(.simulationDisabled, requestID: id) }
         switch request.command {
         case .getStatus:
-            return .status(HelperStatus(mode: mode), requestID: id)
+            return .status(HelperStatus(mode: mode, anonymousXPC: anonymousXPC), requestID: id)
         case .getMockSnapshot:
             return .snapshot(MockBatteryReader(scenario: .holding).snapshot(), requestID: id)
         case .listScenarios:

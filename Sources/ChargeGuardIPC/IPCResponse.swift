@@ -8,13 +8,14 @@ public enum HelperMode: String, Codable, Sendable {
 public struct HelperStatus: Encodable, Sendable {
     public let protocolVersion = IPCProtocol.version
     public let mode: HelperMode
-    public let transport = "inProcess"
+    public let transport: String
     public let hardwareControlAvailable = false
     public let peerAuthenticated = false
     public let supportedCommands: [IPCCommand]
 
-    public init(mode: HelperMode) {
+    public init(mode: HelperMode, anonymousXPC: Bool = false) {
         self.mode = mode
+        transport = anonymousXPC ? "anonymousXPC" : "inProcess"
         supportedCommands = mode == .simulation ? IPCCommand.allCases : [.getStatus]
     }
 }
