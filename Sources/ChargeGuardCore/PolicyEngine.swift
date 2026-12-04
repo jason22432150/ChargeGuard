@@ -3,7 +3,7 @@ import Foundation
 // This engine accepts simulated snapshots only for active policy preview.
 // Observed hardware, including IOKit data, cannot enable this path in P02.
 public enum PolicyState: String, Encodable, Sendable {
-    case systemManaged, monitorOnly, blocked, readyForEvaluation, chargingAllowed, holding, discharging, restorePending
+    case systemManaged, monitorOnly, blocked, readyForEvaluation, chargingAllowed, holding, discharging, restorePending, thermalHold
 }
 
 public enum PolicyReason: String, Encodable, Sendable {
@@ -15,6 +15,7 @@ public enum PolicyReason: String, Encodable, Sendable {
     case adapterConnectionUnknown, adapterDisconnected, unownedBatterySupply
     case aboveLimitDischarge, dischargeContinuing, dischargeTargetReached
     case dischargeSettingsChanged, dischargeInterrupted, awaitingAdapterRestoration
+    case thermalProtection, thermalDischargeInterrupted
 }
 
 public enum PolicyIntent: String, Encodable, Sendable {
@@ -26,13 +27,18 @@ public struct PolicyInput: Sendable {
     public let freshness: Freshness
     public let snapshot: BatterySnapshot?
     public let sleeping: Bool
+    public let thermalSample: ThermalSample?
+    public let monotonicNow: TimeInterval?
 
     public init(settings: PolicySettings, freshness: Freshness,
-                snapshot: BatterySnapshot?, sleeping: Bool = false) {
+                snapshot: BatterySnapshot?, sleeping: Bool = false,
+                thermalSample: ThermalSample? = nil, monotonicNow: TimeInterval? = nil) {
         self.settings = settings
         self.freshness = freshness
         self.snapshot = snapshot
         self.sleeping = sleeping
+        self.thermalSample = thermalSample
+        self.monotonicNow = monotonicNow
     }
 }
 
@@ -42,13 +48,16 @@ public struct PolicyDecision: Encodable, Equatable, Sendable {
     public let intent: PolicyIntent
     public let executionAuthorized: Bool
     public let nextMemory: PolicyMemory
+    public let thermal: ThermalAssessment
 
     fileprivate init(state: PolicyState, reason: PolicyReason,
-                     intent: PolicyIntent = .none, nextMemory: PolicyMemory = .init()) {
+                     intent: PolicyIntent = .none, nextMemory: PolicyMemory = .init(),
+                     thermal: ThermalAssessment = .init(.disabled)) {
         self.state = state
         self.reason = reason
         self.intent = intent
         self.nextMemory = nextMemory
+        self.thermal = thermal
         executionAuthorized = false
     }
 }
@@ -94,6 +103,41 @@ public enum PolicyEngine {
 
     // Simulation-only desired state. Restore intents are not acknowledgements.
     public static func evaluate(_ input: PolicyInput, memory: PolicyMemory = .init()) -> PolicyDecision {
+        let gate = preflight(input)
+        // No mock intent or thermal ownership may cross into a real snapshot.
+        if let snapshot = input.snapshot, snapshot.source != .mock { return gate }
+        let thermal = ThermalPolicy.evaluate(input, memory: memory.thermal)
+        func decorate(_ decision: PolicyDecision) -> PolicyDecision {
+            .init(state: decision.state, reason: decision.reason, intent: decision.intent,
+                  nextMemory: decision.nextMemory.withThermal(thermal.memory), thermal: thermal.assessment)
+        }
+        guard thermal.assessment.inhibitRequired else { return decorate(evaluateCharge(input, memory: memory)) }
+
+        // Restore adapter first when owned discharge is interrupted. The separate
+        // thermal assessment explicitly forbids charging throughout restoration.
+        let owned = memory.latch == .discharging || memory.latch == .restoringAdapter
+        if owned {
+            if memory.latch == .restoringAdapter, gate.state == .readyForEvaluation,
+               input.snapshot?.powerSource == .adapter {
+                return decorate(.init(state: .thermalHold, reason: .thermalProtection, intent: .inhibitCharging,
+                    nextMemory: PolicyMemory(settings: input.settings, latch: nil)))
+            }
+            return decorate(.init(state: .restorePending, reason: .thermalDischargeInterrupted, intent: .restoreAdapter,
+                nextMemory: PolicyMemory(settings: input.settings, latch: .restoringAdapter)))
+        }
+        guard gate.state == .readyForEvaluation, let snapshot = input.snapshot,
+              snapshot.powerSource == .adapter else { return decorate(gate.state == .readyForEvaluation
+                  ? .init(state: .monitorOnly, reason: .unownedBatterySupply) : gate) }
+        // Preserve the desired pre-thermal charge latch, not the observed
+        // stopped-charging state induced by thermal hold.
+        let previous = memory.settings == input.settings ? memory.latch : nil
+        let saved: ChargeLatch = previous == .charging || previous == .holding
+            ? (previous ?? .holding) : (snapshot.isCharging == true ? .charging : .holding)
+        return decorate(.init(state: .thermalHold, reason: .thermalProtection, intent: .inhibitCharging,
+            nextMemory: PolicyMemory(settings: input.settings, latch: saved)))
+    }
+
+    private static func evaluateCharge(_ input: PolicyInput, memory: PolicyMemory) -> PolicyDecision {
         let gate = preflight(input)
         // Never propagate simulated ownership to a real or unsupported source.
         if let snapshot = input.snapshot, snapshot.source != .mock { return gate }

@@ -46,14 +46,27 @@ public struct PolicySettings: Codable, Equatable, Sendable {
     public let limits: ChargeLimits
     public let aboveLimitMode: AboveLimitMode
     public let sleepChargingMode: SleepChargingMode
+    public let thermal: ThermalSettings
 
     public init(enabled: Bool = false, limits: ChargeLimits,
                 aboveLimitMode: AboveLimitMode = .maintain,
-                sleepChargingMode: SleepChargingMode = .maintain) {
+                sleepChargingMode: SleepChargingMode = .maintain,
+                thermal: ThermalSettings = .defaults()) {
         self.enabled = enabled
         self.limits = limits
         self.aboveLimitMode = aboveLimitMode
         self.sleepChargingMode = sleepChargingMode
+        self.thermal = thermal
+    }
+
+    private enum CodingKeys: String, CodingKey { case enabled, limits, aboveLimitMode, sleepChargingMode, thermal }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(enabled: try values.decode(Bool.self, forKey: .enabled),
+                  limits: try values.decode(ChargeLimits.self, forKey: .limits),
+                  aboveLimitMode: try values.decode(AboveLimitMode.self, forKey: .aboveLimitMode),
+                  sleepChargingMode: try values.decode(SleepChargingMode.self, forKey: .sleepChargingMode),
+                  thermal: values.contains(.thermal) ? try values.decode(ThermalSettings.self, forKey: .thermal) : .defaults())
     }
 
     public static func defaults() -> Self {
