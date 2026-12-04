@@ -1,0 +1,8 @@
+# CG-P04-003 — 型別化硬體後端
+前置 CI #28 (47382222253) workflow failure / job cancelled / steps nil / logs 404，根因未證實。此提交保留 P04-002 完整驗收，重新執行 CI。
+- 新 SwiftPM library ChargeGuardHardware，依賴 Core/Monitoring。BatteryBackend typed execute/readback；HardwareRequest UUID/command/thermal constraint；只限 allowCharging/inhibitCharging/forceDischarge/restoreAdapter/restoreSystem。未開放 raw SMC、任意路徑、shell、IPC command、OS write。
+- BackendResolver.production 永遠返回 ReadOnlyBackend，忽略 research candidate 的執行資格；既有 SystemBatteryReader，control flags unknown，所有寫入拒絕。即使傳入 mock reader 也不接受控制。
+- MockHardwareBackend 顯式 simulationAllowed、只接受 mock snapshot；單一序列化 caller，非 Sendable、無背景執行。static SOC/presence/power telemetry 與 simulated control state 分離；不建模物理充放電/電源轉換或溫度。systemManaged 表示釋放模擬控制，不代表實機安全。forceDischarge 需 SOC>20、已連接、資料有效；熱 constraint 禁止 allow/force/restoreSystem，restoreAdapter 可保留 inhibit。此非完整 policy/ownership 安全層。
+- UUID bounded 256 per instance，不淘汰；replay 拒絕，容量滿阻止所有新命令。沒有 durable dedup、跨程序安全或 operation journal binding。clock invalid/regressed 鎖定。故障 fixture: reject before apply、ACK without apply、lost ACK after apply（uncertain/鎖定）、readback unavailable。無自動 retry/rollback；mock 容量耗盡或 fault 僅供驗證拒絕，不是可部署復原策略。
+- HardwareReadbackVerifier mock-only，matching backend/request/command/constraint、applied ID、revision>0、ACK acknowledged、post-ACK sample、10 秒 window、有效模擬 SOC/adapter、mode match。驗證只代表 fixture control state，不是實際獨立硬體證據；未接 OperationJournal/Runtime，不把 ACK 直接當 readback。所有 executionAuthorized=false。
+- 10 XCTest 方法：read-only default、explicit mock、force/restore/release、ACK without application、uncertain、rejection/readback unavailable、correlation/freshness、replay/clock、capacity、low SOC/constraint。預計總 218。正式控制、實體能力、簽章、原生 backend、復原仍待驗證。
