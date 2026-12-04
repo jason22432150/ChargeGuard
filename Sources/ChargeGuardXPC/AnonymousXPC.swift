@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import Darwin
 import ChargeGuardIPC
 import ChargeGuardHelperCore
 
@@ -12,13 +13,16 @@ import ChargeGuardHelperCore
 public final class AnonymousXPCServer: NSObject, NSXPCListenerDelegate {
     private let listener = NSXPCListener.anonymous()
     private let lock = NSLock()
-    private let service: HelperService
+    private let gate: RequestSecurityGate
+    private let host: PeerIdentity
     private var connections: [ObjectIdentifier: NSXPCConnection] = [:]
     private var closed = false
     private let dropReplies: Bool
 
     public init(mode: HelperMode = .statusOnly, dropReplies: Bool = false) {
-        service = HelperService(mode: mode, anonymousXPC: true)
+        let identity = PeerIdentity(pid: ProcessInfo.processInfo.processIdentifier, effectiveUID: geteuid())
+        host = identity
+        gate = RequestSecurityGate(service: HelperService(mode: mode, anonymousXPC: true), host: identity)
         self.dropReplies = dropReplies
         super.init()
         listener.delegate = self
@@ -29,11 +33,12 @@ public final class AnonymousXPCServer: NSObject, NSXPCListenerDelegate {
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !closed, connection.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+        let peer = PeerIdentity(pid: connection.processIdentifier, effectiveUID: connection.effectiveUserIdentifier)
+        guard !closed, peer == host,
               connections.count < 8 else { return false }
         let key = ObjectIdentifier(connection)
         connection.exportedInterface = NSXPCInterface(with: ChargeGuardXPCProtocol.self)
-        connection.exportedObject = Endpoint(service: service, dropReplies: dropReplies)
+        connection.exportedObject = Endpoint(gate: gate, peer: peer, dropReplies: dropReplies)
         connection.invalidationHandler = { [weak self] in self?.remove(key) }
         connections[key] = connection
         connection.resume()
@@ -59,10 +64,11 @@ public final class AnonymousXPCServer: NSObject, NSXPCListenerDelegate {
     private final class Endpoint: NSObject, ChargeGuardXPCProtocol {
         private let lock = NSLock()
         private var used = false
-        let service: HelperService
+        let gate: RequestSecurityGate
+        let peer: PeerIdentity
         let dropReplies: Bool
-        init(service: HelperService, dropReplies: Bool) {
-            self.service = service; self.dropReplies = dropReplies
+        init(gate: RequestSecurityGate, peer: PeerIdentity, dropReplies: Bool) {
+            self.gate = gate; self.peer = peer; self.dropReplies = dropReplies
         }
         func exchange(_ request: Data, withReply reply: @escaping (Data) -> Void) {
             lock.lock()
@@ -71,7 +77,7 @@ public final class AnonymousXPCServer: NSObject, NSXPCListenerDelegate {
             lock.unlock()
             guard first else { reply(Data()); return }
             guard !dropReplies else { return }
-            reply((try? service.reply(to: request)) ?? Data())
+            reply(gate.reply(to: request, peer: peer))
         }
     }
 }

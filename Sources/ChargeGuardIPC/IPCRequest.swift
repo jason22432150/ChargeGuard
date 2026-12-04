@@ -20,6 +20,7 @@ public enum IPCScenario: String, Codable, CaseIterable, Sendable {
 public enum IPCErrorCode: String, Codable, Error, Sendable {
     case emptyRequest, requestTooLarge, malformedRequest, unsupportedVersion
     case unknownCommand, invalidArguments, simulationDisabled, responseTooLarge, internalError
+    case unauthorizedPeer, rateLimited, replayedRequest, sessionCapacityExceeded, securityClockFault
 }
 
 public struct IPCRequest: Encodable, Equatable, Sendable {
