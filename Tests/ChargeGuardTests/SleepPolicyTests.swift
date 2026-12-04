@@ -129,6 +129,20 @@ final class SleepPolicyTests: XCTestCase {
             memory: backwards.nextMemory, now: 11).reason, .faultLatched)
         XCTAssertEqual(SleepPolicy.advance(.sample, sample: sample(), now: 61).reason, .invalidSample)
     }
+    func testRejectedSampleDoesNotEraseAcquisitionWatermark() {
+        let current = SleepPolicy.advance(.sample, sample: sample(at: 20), now: 20)
+        let rejected = SleepPolicy.advance(.sample, sample: sample(at: 19),
+                                           memory: current.nextMemory, now: 21)
+        XCTAssertEqual(rejected.reason, .invalidSample)
+        XCTAssertEqual(rejected.nextMemory.lastSampleAt, 20)
+        let older = SleepPolicy.advance(.sample, sample: sample(at: 18),
+                                        memory: rejected.nextMemory, now: 22)
+        XCTAssertEqual(older.reason, .invalidSample)
+        XCTAssertEqual(older.intent, .none)
+        let fresh = SleepPolicy.advance(.sample, sample: sample(at: 23),
+                                        memory: older.nextMemory, now: 23)
+        XCTAssertEqual(fresh.reason, .normalEvaluation)
+    }
     func testRealSourceClearsSimulatedOwnership() {
         let start = SleepPolicy.advance(.sample, sample: sample(95, discharge: true), now: 0)
         let real = SleepPolicy.advance(.prepare, sample: sample(95, at: 1, source: .ioPowerSources),

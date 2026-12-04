@@ -73,7 +73,7 @@ public enum SleepPolicy {
         func ownsDischarge() -> Bool {
             state.policyMemory.latch == .discharging || state.policyMemory.latch == .restoringAdapter
         }
-        func invalidateForSleep() {
+        func invalidateForSleep(resetSampleWatermark: Bool = true) {
             let pendingRestore = ownsDischarge()
             var thermal = state.policyMemory.thermal
             if let settings = state.lastSettings {
@@ -83,7 +83,7 @@ public enum SleepPolicy {
             }
             state.policyMemory = PolicyMemory(settings: pendingRestore ? state.lastSettings : nil,
                 latch: pendingRestore ? .restoringAdapter : nil, thermal: thermal)
-            state.lastSampleAt = nil
+            if resetSampleWatermark { state.lastSampleAt = nil }
         }
 
         // Accept only samples from the current acquisition epoch and never
@@ -186,7 +186,7 @@ public enum SleepPolicy {
             guard let input = validated(sample), let sample else {
                 // On awake invalid telemetry, invalidate normal policy memory;
                 // keep a pending simulated restoration rather than losing it.
-                invalidateForSleep()
+                invalidateForSleep(resetSampleWatermark: false)
                 return output(state.phase == .awaitingFreshSample ? .waitingForFreshSample : .invalidSample,
                               intent: state.phase == .awake && ownsDischarge() ? .restoreAdapter : .none)
             }
