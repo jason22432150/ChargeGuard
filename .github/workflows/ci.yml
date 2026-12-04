@@ -154,3 +154,32 @@ jobs:
           if "$cli" --hardware --hardware; then exit 1; fi
       - name: P04 hardware backend regression
         run: swift test --skip-build --filter 'HardwareBackendTests|HardwareCompatibilityTests'
+      - name: P04 SMC read-only discovery and fixture diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --smc-diagnose > "$RUNNER_TEMP/cg-smc-system.json"
+          "$cli" --smc-diagnose --mock > "$RUNNER_TEMP/cg-smc-mock.json"
+          "$cli" --smc-diagnose --mock > "$RUNNER_TEMP/cg-smc-repeat.json"
+          cmp "$RUNNER_TEMP/cg-smc-mock.json" "$RUNNER_TEMP/cg-smc-repeat.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          system = json.loads((root / "cg-smc-system.json").read_text())
+          mock = json.loads((root / "cg-smc-mock.json").read_text())
+          for report in (system, mock):
+              assert report["schemaVersion"] == 1
+              assert not report["nativeKeyReadAvailable"] and not report["executionAuthorized"]
+              assert not report["physicalMachineVerified"]
+              assert [r["key"] for r in report["readings"]] == ["TB0T", "TB1T", "TB2T"]
+              assert all(not r["physicallyVerified"] and not r["usableForPolicy"] for r in report["readings"])
+          assert system["source"] == "registryDiscovery" and system["service"] != "simulated"
+          assert all(r["status"] == "nativeReadNotImplemented" and "candidateCelsius" not in r for r in system["readings"])
+          assert mock["source"] == "mock" and mock["service"] == "simulated"
+          assert [r.get("candidateCelsius") for r in mock["readings"]] == [32.5, 33.25, None]
+          PY
+          if "$cli" --smc-diagnose --watch; then exit 1; fi
+          if "$cli" --smc-diagnose --mock holding; then exit 1; fi
+          if "$cli" --hardware --smc-diagnose; then exit 1; fi

@@ -2,6 +2,7 @@ import Foundation
 import Dispatch
 import ChargeGuardCore
 import ChargeGuardMonitoring
+import ChargeGuardHardware
 #if os(macOS)
 import Darwin
 #else
@@ -16,10 +17,24 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("       chargeguard-cli --smc-diagnose [--mock]")
     print("       chargeguard-cli --hardware [--mock SCENARIO]")
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Exclusive diagnostic entry point. Mock never calls native discovery.
+if args.first == "--smc-diagnose" {
+    guard args == ["--smc-diagnose"] || args == ["--smc-diagnose", "--mock"] else {
+        fail("Usage: --smc-diagnose [--mock]")
+    }
+    let report = args.count == 2 ? SMCReadOnlyClient.fixture() : SMCReadOnlyClient.system()
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    do {
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data("\n".utf8))
+        exit(0)
+    } catch { fail("Unable to output SMC diagnostic report.", code: 1) }
 }
 // Exclusive mock-only entry point. Never instantiate a system reader in this path.
 if args.first == "--simulate" {

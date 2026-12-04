@@ -186,3 +186,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P04-002 相容性矩陣](docs/CG-P04-002-hardware-compatibility.md)
 
 - [CG-P04-003 硬體後端介面](docs/CG-P04-003-hardware-backend.md)：唯讀、模擬及獨立讀回；原始 CI #29 通過，回歸補強另驗，無實體控制。
+
+- `swift run chargeguard-cli --smc-diagnose`：只查 AppleSMC 服務是否註冊，不讀 SMC key、不寫入。
+- `swift run chargeguard-cli --smc-diagnose --mock`：固定模擬溫度解碼；不探測真實服務，不用於熱保護。
+- [CG-P04-004 SMC 唯讀診斷](docs/CG-P04-004-smc-diagnostics.md)
