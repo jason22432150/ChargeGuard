@@ -180,3 +180,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 - [CG-P04-001 技術研究與實機驗收門檻](docs/CG-P04-001-hardware-research.md)
 - macOS 27 Apple Silicon 優先研究原生管理與唯讀能力；不同 OS build/機型不可互相推定。尚未導入任何第三方程式碼或控制指令。
+
+- `swift run chargeguard-cli --hardware`：輸出唯讀硬體識別、候選後端與能力證據 JSON，不授權硬體操作。
+- `swift run chargeguard-cli --hardware --mock holding`：以模擬電池資料驗證相容性輸出；仍讀取本機 HostIdentity 作診斷，但不將模擬證據綁定到真機。
+- [CG-P04-002 相容性矩陣](docs/CG-P04-002-hardware-compatibility.md)

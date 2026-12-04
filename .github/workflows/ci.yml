@@ -126,3 +126,29 @@ jobs:
           if "$cli" --mock charging --simulate all; then exit 1; fi
       - name: P03 safety acceptance regression
         run: swift test --skip-build --filter 'HelperRuntimeTests|ControlSessionTests|OperationJournalTests|MaintenanceCoordinatorTests|PeerSecurityTests|XPCTransportTests|SettingsStoreTests|IPCContractTests|HelperLifecycleTests|SafetyCoordinatorTests'
+      - name: P04 read-only hardware compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --hardware > "$RUNNER_TEMP/cg-hardware.json"
+          "$cli" --hardware --mock holding > "$RUNNER_TEMP/cg-hardware-mock.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          system = json.loads((root / "cg-hardware.json").read_text())
+          mock = json.loads((root / "cg-hardware-mock.json").read_text())
+          for report in (system, mock):
+              assert report["schemaVersion"] == 1
+              assert not report["executionAuthorized"] and not report["physicalMachineVerified"]
+              assert len(report["capabilities"]) == 10
+              assert all(not c["controlAuthorized"] and not c["physicallyVerified"] for c in report["capabilities"])
+          assert system["source"] == "ioPowerSources"
+          assert mock["environment"] == "simulated" and mock["candidate"] == "mock"
+          assert "identity" not in mock
+          assert all("identity" not in c for c in mock["capabilities"])
+          PY
+          if "$cli" --hardware --diagnose; then exit 1; fi
+          if "$cli" --hardware --watch; then exit 1; fi
+          if "$cli" --hardware --hardware; then exit 1; fi

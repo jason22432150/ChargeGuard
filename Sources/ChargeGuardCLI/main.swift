@@ -16,6 +16,7 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("       chargeguard-cli --hardware [--mock SCENARIO]")
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
@@ -42,6 +43,7 @@ if args.first == "--simulate" {
 var scenario: MockBatteryReader.Scenario?
 var watch = false
 var diagnose = false
+var hardware = false
 var logEvents = false
 var interval: Double?
 var count: Int?
@@ -50,6 +52,9 @@ while index < args.count {
     let arg = args[index]
     index += 1
     switch arg {
+    case "--hardware":
+        guard !hardware else { fail("Duplicate --hardware") }
+        hardware = true
     case "--diagnose":
         guard !diagnose else { fail("Duplicate --diagnose") }
         diagnose = true
@@ -80,6 +85,7 @@ while index < args.count {
 }
 guard watch || (interval == nil && count == nil && !logEvents) else { fail("--interval, --count and --log-events require --watch") }
 guard !(watch && diagnose) else { fail("--diagnose cannot be combined with --watch") }
+guard !hardware || (!watch && !diagnose) else { fail("--hardware cannot be combined with --watch or --diagnose") }
 
 let reading: BatteryReading
 if let scenario { reading = MockBatteryReader(scenario: scenario) }
@@ -96,7 +102,8 @@ func output<T: Encodable>(_ value: T) throws {
 if !watch {
     do {
         let snapshot = reading.snapshot()
-        if diagnose { try output(DiagnosticReport(host: HostIdentityReader.read(), snapshot: snapshot)) }
+        if hardware { try output(CompatibilityMatrix.evaluate(host: HostIdentityReader.read(), snapshot: snapshot)) }
+        else if diagnose { try output(DiagnosticReport(host: HostIdentityReader.read(), snapshot: snapshot)) }
         else { try output(snapshot) }
     }
     catch { fail("Unable to output battery snapshot.", code: 1) }
