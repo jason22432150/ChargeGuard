@@ -13,7 +13,7 @@ public struct MockBatteryReader: BatteryReading {
         switch scenario {
         case .charging:
             entries = [.init(isInternal: true, isPresent: true, powerSource: .adapter,
-                             current: 60, maximum: 100, charging: true, fullMinutes: 45)]
+                             current: 60, maximum: 100, charging: true, fullMinutes: 45, systemHealth: .good)]
         case .holding:
             entries = [.init(isInternal: true, isPresent: true, powerSource: .adapter,
                              current: 80, maximum: 100, charging: false)]
@@ -39,6 +39,6 @@ public struct MockBatteryReader: BatteryReading {
         return BatterySnapshot(sampledAt: basic.sampledAt, source: basic.source,
             presence: basic.presence, powerSource: basic.powerSource, chargePercent: basic.chargePercent,
             isCharging: basic.isCharging, minutesToEmpty: basic.minutesToEmpty,
-            minutesToFull: basic.minutesToFull, details: details)
+            minutesToFull: basic.minutesToFull, details: details, systemHealth: basic.systemHealth)
     }
 }

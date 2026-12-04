@@ -15,12 +15,14 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: chargeguard-cli [--mock charging|holding|discharging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000]]")
+    print("Usage: chargeguard-cli [--mock charging|holding|discharging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
 }
 var scenario: MockBatteryReader.Scenario?
 var watch = false
+var diagnose = false
+var logEvents = false
 var interval: Double?
 var count: Int?
 var index = 0
@@ -28,6 +30,12 @@ while index < args.count {
     let arg = args[index]
     index += 1
     switch arg {
+    case "--diagnose":
+        guard !diagnose else { fail("Duplicate --diagnose") }
+        diagnose = true
+    case "--log-events":
+        guard !logEvents else { fail("Duplicate --log-events") }
+        logEvents = true
     case "--watch":
         guard !watch else { fail("Duplicate --watch") }
         watch = true
@@ -50,7 +58,8 @@ while index < args.count {
         fail("Invalid arguments. Use --help.")
     }
 }
-guard watch || (interval == nil && count == nil) else { fail("--interval and --count require --watch") }
+guard watch || (interval == nil && count == nil && !logEvents) else { fail("--interval, --count and --log-events require --watch") }
+guard !(watch && diagnose) else { fail("--diagnose cannot be combined with --watch") }
 
 let reading: BatteryReading
 if let scenario { reading = MockBatteryReader(scenario: scenario) }
@@ -65,7 +74,11 @@ func output<T: Encodable>(_ value: T) throws {
 }
 
 if !watch {
-    do { try output(reading.snapshot()) }
+    do {
+        let snapshot = reading.snapshot()
+        if diagnose { try output(DiagnosticReport(host: HostIdentityReader.read(), snapshot: snapshot)) }
+        else { try output(snapshot) }
+    }
     catch { fail("Unable to output battery snapshot.", code: 1) }
 } else {
     guard let configuration = MonitoringConfiguration(interval: interval ?? 30) else { fail("Invalid configuration") }
@@ -86,6 +99,10 @@ if !watch {
         guard !done else { return }
         do {
             try output(update)
+            if logEvents {
+                let log = try encoder.encode(MonitorLogRecord(update: update))
+                try FileHandle.standardError.write(contentsOf: log + Data("\n".utf8))
+            }
             emitted += 1
             if let count, emitted >= count { done = true }
         } catch {

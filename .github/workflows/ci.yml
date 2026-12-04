@@ -67,3 +67,30 @@ jobs:
           PY
           if swift run --skip-build chargeguard-cli --interval 1; then exit 1; fi
           if swift run --skip-build chargeguard-cli --watch --count 0; then exit 1; fi
+      - name: Diagnostics and structured logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift run --skip-build chargeguard-cli --diagnose > "$RUNNER_TEMP/cg-diagnostic.json"
+          swift run --skip-build chargeguard-cli --diagnose --mock charging > "$RUNNER_TEMP/cg-mock-diagnostic.json"
+          "$(swift build --show-bin-path)/chargeguard-cli" --watch --mock charging --count 1 --log-events > "$RUNNER_TEMP/cg-event.jsonl" 2> "$RUNNER_TEMP/cg-log.jsonl"
+          python3 - <<'PY'
+          import os, json
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def load(name): return json.loads((root / name).read_text())
+          system = load("cg-diagnostic.json")
+          mock = load("cg-mock-diagnostic.json")
+          assert system["host"]["platform"] == "macOS"
+          assert system["schemaVersion"] == 1
+          assert mock["snapshot"]["systemHealth"] == "good"
+          assert mock["capabilities"][0]["evidence"] == "simulated"
+          for report in (system, mock):
+              assert len(report["capabilities"]) == 10
+              assert all(c["controlAuthorized"] is False for c in report["capabilities"])
+          assert load("cg-event.jsonl")["snapshot"]["chargePercent"] == 60
+          log = load("cg-log.jsonl")
+          assert log["event"] == "startup" and "snapshot" not in log
+          PY
+          if swift run --skip-build chargeguard-cli --diagnose --watch; then exit 1; fi
+          if swift run --skip-build chargeguard-cli --log-events; then exit 1; fi

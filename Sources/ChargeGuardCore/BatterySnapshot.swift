@@ -19,11 +19,13 @@ public struct BatterySnapshot: Encodable, Equatable, Sendable {
     public let minutesToEmpty: Int?
     public let minutesToFull: Int?
     public let details: BatteryDetails?
+    public let systemHealth: SystemBatteryHealth?
 
     public init(sampledAt: Date, source: ReadingSource, presence: BatteryPresence,
                 powerSource: PowerSource = .unknown, chargePercent: Double? = nil,
                 isCharging: Bool? = nil, minutesToEmpty: Int? = nil, minutesToFull: Int? = nil,
-                details: BatteryDetails? = nil) {
+                details: BatteryDetails? = nil, systemHealth: SystemBatteryHealth? = nil) {
+        self.systemHealth = presence == .present ? systemHealth : nil
         self.details = presence == .present ? details : nil
         self.sampledAt = sampledAt
         self.source = source

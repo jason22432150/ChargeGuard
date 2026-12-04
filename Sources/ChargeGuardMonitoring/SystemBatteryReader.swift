@@ -33,7 +33,8 @@ public struct SystemBatteryReader: BatteryReading {
                 maximum: PowerSourceParser.integer(data[kIOPSMaxCapacityKey]),
                 charging: PowerSourceParser.boolean(data[kIOPSIsChargingKey]),
                 emptyMinutes: PowerSourceParser.integer(data[kIOPSTimeToEmptyKey]),
-                fullMinutes: PowerSourceParser.integer(data[kIOPSTimeToFullChargeKey])
+                fullMinutes: PowerSourceParser.integer(data[kIOPSTimeToFullChargeKey]),
+                systemHealth: SystemBatteryHealth.parse(data[kIOPSBatteryHealthKey] as? String)
             )
         }
         let basic = PowerSourceParser.parse(entries, at: Date(), source: .ioPowerSources)
@@ -41,7 +42,7 @@ public struct SystemBatteryReader: BatteryReading {
         return BatterySnapshot(sampledAt: basic.sampledAt, source: basic.source,
             presence: basic.presence, powerSource: basic.powerSource, chargePercent: basic.chargePercent,
             isCharging: basic.isCharging, minutesToEmpty: basic.minutesToEmpty,
-            minutesToFull: basic.minutesToFull, details: details)
+            minutesToFull: basic.minutesToFull, details: details, systemHealth: basic.systemHealth)
         #else
         return BatterySnapshot(sampledAt: Date(), source: .unsupported, presence: .unknown)
         #endif
