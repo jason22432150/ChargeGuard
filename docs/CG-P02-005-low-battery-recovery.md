@@ -1,0 +1,7 @@
+# CG-P02-005 — 低電量與故障復原（純模擬）
+前置 CI #9 (47327052965) success。
+- LowBatteryPolicy：<=20% low、<=10% critical；不可用資料 unavailable。固定暫定模擬門檻，非 Apple 安全規範或原廠值。可對真實唯讀資料提供分類，不授權控制。低電量禁止開始/繼續強制放電，即使自訂上限低於 20%；既有正常充電上下限不更改。critical <=10 符合候選 lower 最小值，正常溫度下允許一般充電；未連接/未知狀態仍遵守 gate。熱限制與低電量衝突時保持 inhibitRequired、禁止強制放電，已有模擬放電先要求恢復 adapter；不強迫韌體充電。警示狀態非通知系統，未實作 BAT-009 的實際通知。
+- RecoveryController 是獨立純函式模擬排程器，不是硬體 executor；PolicyDecision restoreAdapter 可轉 RecoveryRequest，restoreSystem 為顯式模擬 request，無自動升級到 system restore。simulationAllowed 預設 false，所有 executionAuthorized=false。每輪由呼叫者傳遞 nextMemory、單調 now、明確 feedback；目前沒有 runtime driver 或自動呼叫整合，不以 SOC 或 power source 作為此模組的確認。後續 P02-007/008 將整合 policy/recovery lifecycle，避免將 policy 的模擬恢復觀察當作 executor acknowledgement。
+- 最多 3 次 dispatch，每次確認逾時 5 秒，失敗/逾時後退避 2/4 秒；重試由下一輪 evaluate 驅動，不 sleep、不阻塞、不自動執行；完全沒有 background work。只接受 matching attempt ID + operation 且在 deadline 前的模擬 feedback，晚到或錯配忽略；完成後同一 request 不重發，request 清空才回 idle，sequence 跨循環保持。session 不可跨重啟/持久化；fault 鎖定、無自動重置，未來明確人工復原與新 session 授權另定。
+- 熱禁止充電 constraint 在 recovery session 中為 sticky OR；後續 dispatch 及 memory 保留。若在已發送模擬 attempt 後變熱，更新 memory 不等於撤銷實際命令；真正原子 restore/inhibit、取消、readback、可信計時/feedback 和 durable journal 仍需 P03/P04。request 變更或 clock 倒退/失效或 simulationAllowed=false 進 fault，不發新意圖。fault 不是復原成功；系統/韌體安全不可被覆蓋。
+- 新增 9 個 XCTest 方法，涵蓋 low/critical/real/stale、低上限衝突、熱衝突、有限重試、timeout/feedback/backoff、sticky thermal、fault、system restore、in-flight request 清空。未實機驗證；不安裝服務、不寫 SMC、不新增 CLI 控制。

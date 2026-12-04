@@ -16,6 +16,7 @@ public enum PolicyReason: String, Encodable, Sendable {
     case aboveLimitDischarge, dischargeContinuing, dischargeTargetReached
     case dischargeSettingsChanged, dischargeInterrupted, awaitingAdapterRestoration
     case thermalProtection, thermalDischargeInterrupted
+    case lowBatteryDischargeProhibited, lowBatteryDischargeInterrupted
 }
 
 public enum PolicyIntent: String, Encodable, Sendable {
@@ -49,15 +50,18 @@ public struct PolicyDecision: Encodable, Equatable, Sendable {
     public let executionAuthorized: Bool
     public let nextMemory: PolicyMemory
     public let thermal: ThermalAssessment
+    public let lowBattery: LowBatteryAssessment
 
     fileprivate init(state: PolicyState, reason: PolicyReason,
                      intent: PolicyIntent = .none, nextMemory: PolicyMemory = .init(),
-                     thermal: ThermalAssessment = .init(.disabled)) {
+                     thermal: ThermalAssessment = .init(.disabled),
+                     lowBattery: LowBatteryAssessment = .init(level: .unavailable)) {
         self.state = state
         self.reason = reason
         self.intent = intent
         self.nextMemory = nextMemory
         self.thermal = thermal
+        self.lowBattery = lowBattery
         executionAuthorized = false
     }
 }
@@ -105,13 +109,18 @@ public enum PolicyEngine {
     public static func evaluate(_ input: PolicyInput, memory: PolicyMemory = .init()) -> PolicyDecision {
         let gate = preflight(input)
         // No mock intent or thermal ownership may cross into a real snapshot.
-        if let snapshot = input.snapshot, snapshot.source != .mock { return gate }
+        if let snapshot = input.snapshot, snapshot.source != .mock {
+            return .init(state: gate.state, reason: gate.reason,
+                         lowBattery: LowBatteryPolicy.assess(input, thermal: gate.thermal))
+        }
         let thermal = ThermalPolicy.evaluate(input, memory: memory.thermal)
+        let low = LowBatteryPolicy.assess(input, thermal: thermal.assessment)
         func decorate(_ decision: PolicyDecision) -> PolicyDecision {
             .init(state: decision.state, reason: decision.reason, intent: decision.intent,
-                  nextMemory: decision.nextMemory.withThermal(thermal.memory), thermal: thermal.assessment)
+                  nextMemory: decision.nextMemory.withThermal(thermal.memory), thermal: thermal.assessment,
+                  lowBattery: low)
         }
-        guard thermal.assessment.inhibitRequired else { return decorate(evaluateCharge(input, memory: memory)) }
+        guard thermal.assessment.inhibitRequired else { return decorate(evaluateCharge(input, memory: memory, low: low)) }
 
         // Restore adapter first when owned discharge is interrupted. The separate
         // thermal assessment explicitly forbids charging throughout restoration.
@@ -137,7 +146,7 @@ public enum PolicyEngine {
             nextMemory: PolicyMemory(settings: input.settings, latch: saved)))
     }
 
-    private static func evaluateCharge(_ input: PolicyInput, memory: PolicyMemory) -> PolicyDecision {
+    private static func evaluateCharge(_ input: PolicyInput, memory: PolicyMemory, low: LowBatteryAssessment) -> PolicyDecision {
         let gate = preflight(input)
         // Never propagate simulated ownership to a real or unsupported source.
         if let snapshot = input.snapshot, snapshot.source != .mock { return gate }
@@ -171,6 +180,7 @@ public enum PolicyEngine {
                   let soc = snapshot.chargePercent else { return restoration(.dischargeInterrupted) }
             guard memory.settings == input.settings else { return restoration(.dischargeSettingsChanged) }
             guard soc > Double(input.settings.limits.upper) else { return restoration(.dischargeTargetReached) }
+            guard !low.forceDischargeProhibited else { return restoration(.lowBatteryDischargeInterrupted) }
             return .init(state: .discharging, reason: .dischargeContinuing, intent: .forceDischarge,
                          nextMemory: PolicyMemory(settings: input.settings, latch: .discharging))
         }
@@ -185,6 +195,9 @@ public enum PolicyEngine {
             return thresholdDecision(.charging, reason: .atOrBelowLowerLimit, settings: input.settings)
         }
         if soc > Double(input.settings.limits.upper) && input.settings.aboveLimitMode == .discharge {
+            guard !low.forceDischargeProhibited else {
+                return thresholdDecision(.holding, reason: .lowBatteryDischargeProhibited, settings: input.settings)
+            }
             return .init(state: .discharging, reason: .aboveLimitDischarge, intent: .forceDischarge,
                          nextMemory: PolicyMemory(settings: input.settings, latch: .discharging))
         }
