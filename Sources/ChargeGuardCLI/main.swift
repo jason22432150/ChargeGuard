@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 import ChargeGuardCore
 import ChargeGuardMonitoring
 #if os(macOS)
@@ -7,31 +8,95 @@ import Darwin
 import Glibc
 #endif
 
+func fail(_ message: String, code: Int32 = 2) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(code)
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: chargeguard-cli [--mock charging|holding|discharging|absent|invalid]")
-    print("Read-only JSON snapshot; null or omitted optional values are unavailable.")
+    print("Usage: chargeguard-cli [--mock charging|holding|discharging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000]]")
+    print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
 }
-let reading: BatteryReading
-if args.isEmpty {
-    reading = SystemBatteryReader()
-} else if args.count == 2, args[0] == "--mock",
-          let scenario = MockBatteryReader.Scenario(rawValue: args[1]) {
-    reading = MockBatteryReader(scenario: scenario)
-} else {
-    FileHandle.standardError.write(Data("Invalid arguments. Use --help.\n".utf8))
-    exit(2)
+var scenario: MockBatteryReader.Scenario?
+var watch = false
+var interval: Double?
+var count: Int?
+var index = 0
+while index < args.count {
+    let arg = args[index]
+    index += 1
+    switch arg {
+    case "--watch":
+        guard !watch else { fail("Duplicate --watch") }
+        watch = true
+    case "--mock":
+        guard scenario == nil, index < args.count,
+              let value = MockBatteryReader.Scenario(rawValue: args[index]) else { fail("Invalid --mock") }
+        scenario = value
+        index += 1
+    case "--interval":
+        guard interval == nil, index < args.count,
+              let value = Double(args[index]), value.isFinite, (1...300).contains(value) else { fail("Invalid --interval") }
+        interval = value
+        index += 1
+    case "--count":
+        guard count == nil, index < args.count,
+              let value = Int(args[index]), (1...100000).contains(value) else { fail("Invalid --count") }
+        count = value
+        index += 1
+    default:
+        fail("Invalid arguments. Use --help.")
+    }
 }
+guard watch || (interval == nil && count == nil) else { fail("--interval and --count require --watch") }
+
+let reading: BatteryReading
+if let scenario { reading = MockBatteryReader(scenario: scenario) }
+else { reading = SystemBatteryReader() }
 let encoder = JSONEncoder()
-encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+encoder.outputFormatting = watch ? [.sortedKeys] : [.prettyPrinted, .sortedKeys]
 encoder.dateEncodingStrategy = .iso8601
-do {
-    let snapshot = reading.snapshot()
-    let data = try encoder.encode(snapshot)
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data("\n".utf8))
-} catch {
-    FileHandle.standardError.write(Data("Unable to encode battery snapshot.\n".utf8))
-    exit(1)
+
+func output<T: Encodable>(_ value: T) throws {
+    let data = try encoder.encode(value)
+    try FileHandle.standardOutput.write(contentsOf: data + Data("\n".utf8))
+}
+
+if !watch {
+    do { try output(reading.snapshot()) }
+    catch { fail("Unable to output battery snapshot.", code: 1) }
+} else {
+    guard let configuration = MonitoringConfiguration(interval: interval ?? 30) else { fail("Invalid configuration") }
+    let monitor = BatteryMonitor(reader: reading, configuration: configuration, observeSystem: scenario == nil)
+    var done = false
+    var result: Int32 = 0
+    var emitted = 0
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    signal(SIGPIPE, SIG_IGN)
+    let signals = [SIGINT, SIGTERM].map { number in
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+        source.setEventHandler { done = true }
+        source.resume()
+        return source
+    }
+    monitor.start { update in
+        guard !done else { return }
+        do {
+            try output(update)
+            emitted += 1
+            if let count, emitted >= count { done = true }
+        } catch {
+            result = 1
+            done = true
+        }
+    }
+    while !done {
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 1))
+    }
+    monitor.stop()
+    signals.forEach { $0.cancel() }
+    if result != 0 { fail("Unable to output monitor update.", code: result) }
 }

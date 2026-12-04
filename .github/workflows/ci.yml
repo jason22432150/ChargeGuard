@@ -52,3 +52,18 @@ jobs:
             echo "Unexpected success for invalid args" >&2
             exit 1
           fi
+      - name: Bounded watch smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift run --skip-build chargeguard-cli --mock charging --watch --interval 1 --count 2 > "$RUNNER_TEMP/cg-watch.jsonl"
+          python3 - <<'PY'
+          import os, json
+          from pathlib import Path
+          rows = [json.loads(x) for x in (Path(os.environ["RUNNER_TEMP"]) / "cg-watch.jsonl").read_text().splitlines()]
+          assert len(rows) == 2
+          assert [r["reason"] for r in rows] == ["startup", "reconciliation"]
+          assert all(r["freshness"] == "fresh" and r["snapshot"]["source"] == "mock" for r in rows)
+          PY
+          if swift run --skip-build chargeguard-cli --interval 1; then exit 1; fi
+          if swift run --skip-build chargeguard-cli --watch --count 0; then exit 1; fi
