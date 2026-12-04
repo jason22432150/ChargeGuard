@@ -1,0 +1,54 @@
+name: CG-P01 macOS read-only CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chargeguard-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: swift --version && xcodebuild -version
+      - name: Build
+        run: swift build
+      - name: Unit tests
+        run: swift test
+      - name: Mock and system read-only smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for scenario in charging holding discharging absent invalid; do
+            swift run --skip-build chargeguard-cli --mock "$scenario" > "$RUNNER_TEMP/cg-$scenario.json"
+          done
+          swift run --skip-build chargeguard-cli > "$RUNNER_TEMP/cg-system.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def load(name):
+              return json.loads((root / f"cg-{name}.json").read_text())
+          assert load("charging")["chargePercent"] == 60
+          assert load("holding")["isCharging"] is False
+          assert load("discharging")["minutesToEmpty"] == 120
+          assert load("absent")["presence"] == "absent"
+          assert "chargePercent" not in load("invalid")
+          assert load("system")["source"] == "ioPowerSources"
+          assert load("system")["presence"] in ("present", "absent", "unknown")
+          PY
+          if swift run --skip-build chargeguard-cli --invalid; then
+            echo "Unexpected success for invalid args" >&2
+            exit 1
+          fi
