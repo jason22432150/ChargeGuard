@@ -150,7 +150,7 @@ public enum SafetyCoordinator {
                    let snapshot = sample.input.snapshot,
                    snapshot.presence == .present, snapshot.adapterConnection == .connected,
                    snapshot.powerSource == .adapter, snapshot.chargePercent != nil,
-                   snapshot.isCharging != nil {
+                   let charging = snapshot.isCharging, !thermal || !charging {
                     let reset = RecoveryController.advance(request: nil, memory: state.recovery,
                         now: now, simulationAllowed: true)
                     state.recovery = reset.nextMemory
@@ -181,7 +181,9 @@ public enum SafetyCoordinator {
                           attempt: recovery.dispatch)
         }
 
-        guard let proposal else { return output(.normal, .noNewDecision) }
+        guard let proposal else {
+            return output(state.sleep.phase == .awake ? .normal : .suspended, .noNewDecision)
+        }
         let intent = proposal.intent
         if intent == .none {
             let status: SafetyStatus = state.sleep.phase == .awake ? .normal : .suspended

@@ -6,12 +6,13 @@ final class SafetyCoordinatorTests: XCTestCase {
     func sample(_ soc: Double = 95, at: Double = 0, generation: Int = 0,
                 power: PowerSource = .adapter, connection: AdapterConnection = .connected,
                 source: ReadingSource = .mock, enabled: Bool = true,
-                thermal: ThermalSettings = .defaults(), temperature: Double? = nil) -> SleepSample {
+                thermal: ThermalSettings = .defaults(), temperature: Double? = nil,
+                charging: Bool = false) -> SleepSample {
         let settings = PolicySettings(enabled: enabled, limits: PolicySettings.defaults().limits,
                                      aboveLimitMode: .discharge, thermal: thermal)
         let snapshot = BatterySnapshot(sampledAt: Date(timeIntervalSince1970: at), source: source,
             presence: .present, powerSource: power, chargePercent: soc,
-            isCharging: false, adapterConnection: connection)
+            isCharging: charging, adapterConnection: connection)
         return .init(input: .init(settings: settings, freshness: .fresh, snapshot: snapshot,
             thermalSample: temperature.map { ThermalSample(celsius: $0, acquiredAt: at) }),
             generation: generation, acquiredAt: at)
@@ -126,6 +127,29 @@ final class SafetyCoordinatorTests: XCTestCase {
         let hot = step(.sample, 0, sample: sample(10, thermal: thermal, temperature: 41))
         XCTAssertEqual(hot.intent, .inhibitCharging)
         XCTAssertTrue(hot.inhibitCharging)
+    }
+    func testThermalRecoveryRequiresNonChargingReadback() throws {
+        let thermal = try ThermalSettings(enabled: true)
+        let start = step(.sample, 0, sample: sample(thermal: thermal, temperature: 35))
+        let restore = step(.sample, 1, start.nextMemory,
+            sample: sample(94, at: 1, power: .battery, thermal: thermal, temperature: 41))
+        let confirmed = step(.tick, 2, restore.nextMemory, feedback: ack())
+        XCTAssertEqual(confirmed.status, .awaitingObservation)
+        let stillCharging = step(.sample, 3, confirmed.nextMemory,
+            sample: sample(94, at: 3, thermal: thermal, temperature: 41, charging: true))
+        XCTAssertEqual(stillCharging.status, .awaitingObservation)
+        XCTAssertTrue(stillCharging.inhibitCharging)
+        let stopped = step(.sample, 4, stillCharging.nextMemory,
+            sample: sample(94, at: 4, thermal: thermal, temperature: 41))
+        XCTAssertEqual(stopped.reason, .recoveryVerified)
+        XCTAssertEqual(stopped.intent, .none)
+    }
+    func testIdleTickDuringSleepIsSuspended() {
+        let asleep = step(.didSleep, 0)
+        let tick = step(.tick, 1, asleep.nextMemory)
+        XCTAssertEqual(tick.status, .suspended)
+        XCTAssertEqual(tick.intent, .none)
+        XCTAssertNil(tick.recoveryAttempt)
     }
     func testClockFaultAndDecisionTrace() throws {
         let start = step(.sample, 10, sample: sample(at: 10))
