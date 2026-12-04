@@ -190,3 +190,6 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - `swift run chargeguard-cli --smc-diagnose`：只查 AppleSMC 服務是否註冊，不讀 SMC key、不寫入。
 - `swift run chargeguard-cli --smc-diagnose --mock`：固定模擬溫度解碼；不探測真實服務，不用於熱保護。
 - [CG-P04-004 SMC 唯讀診斷](docs/CG-P04-004-smc-diagnostics.md)
+
+- `swift run chargeguard-cli --apple-silicon-diagnose`：Apple Silicon 專用唯讀診斷；其他平台安全 fallback，無原生限制讀寫或 SMC key 存取。
+- [CG-P04-005 Apple Silicon Backend](docs/CG-P04-005-apple-silicon-backend.md)

@@ -183,3 +183,33 @@ jobs:
           if "$cli" --smc-diagnose --watch; then exit 1; fi
           if "$cli" --smc-diagnose --mock holding; then exit 1; fi
           if "$cli" --hardware --smc-diagnose; then exit 1; fi
+      - name: P04 Apple Silicon read-only diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --apple-silicon-diagnose > "$RUNNER_TEMP/cg-arm-diagnostic.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-arm-diagnostic.json").read_text())
+          assert r["schemaVersion"] == 1 and not r["executionAuthorized"]
+          a = r["assessment"]
+          for key in ("nativeLimitReadAvailable", "nativeLimitWriteAvailable", "smcKeyReadAvailable", "physicalMachineVerified", "executionAuthorized"):
+              assert a[key] is False
+          assert "nativeLimitPercent" not in a and "firmwareVersion" not in a
+          rb = r["readback"]
+          assert rb["kind"] == "readOnly" and not rb["executionAuthorized"]
+          assert rb["snapshot"]["source"] == "ioPowerSources"
+          assert rb["chargingPermission"] == "unknown" and rb["supplyMode"] == "unknown"
+          assert "appliedRequestID" not in rb and "revision" not in rb
+          if a["profile"] == "readOnlyFallback":
+              assert "smc" not in r
+          else:
+              assert a["compatibility"]["identity"]["architecture"] == "arm64"
+              if "smc" in r:
+                  assert r["smc"]["source"] == "registryDiscovery"
+                  assert not r["smc"]["nativeKeyReadAvailable"]
+          PY
+          if "$cli" --apple-silicon-diagnose --mock; then exit 1; fi
+          if "$cli" --hardware --apple-silicon-diagnose; then exit 1; fi

@@ -17,11 +17,25 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("       chargeguard-cli --apple-silicon-diagnose")
     print("       chargeguard-cli --smc-diagnose [--mock]")
     print("       chargeguard-cli --hardware [--mock SCENARIO]")
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Exclusive Apple Silicon research diagnostics, also safe on other hosts.
+if args.first == "--apple-silicon-diagnose" {
+    guard args == ["--apple-silicon-diagnose"] else { fail("Usage: --apple-silicon-diagnose") }
+    var backend = AppleSiliconBackend()
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    do {
+        let report = try backend.diagnose(now: ProcessInfo.processInfo.systemUptime)
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data("\n".utf8))
+        exit(0)
+    } catch { fail("Unable to output Apple Silicon diagnostic report.", code: 1) }
 }
 // Exclusive diagnostic entry point. Mock never calls native discovery.
 if args.first == "--smc-diagnose" {
