@@ -1,0 +1,7 @@
+# CG-P03-007 — 模擬所有權與程序異常
+前置 P03-006 CI #22 (47345813260) workflow failure、job cancelled、無 steps；job logs 404，根因未證實。此提交重新執行完整 macOS CI，不能視為既有 P03-006 已驗收。
+- ControlSessionCoordinator macOS-only、單 instance lock + private OperationJournal。OwnerSession 非 Codable、UUID/generation/peer；由 host mock caller 提供、非 IPC token 或 authenticated identity。預設 simulationAllowed=false。只有有效 console UID (>0) 與 peer UID 相符、PID>0、無 owner/review 才可 acquire。每次新 owner generation 遞增；即使同 UID 不允許另一 session 取代；舊 token/disconnect 不得操作或撤銷新 owner。
+- host 提供 console observation 及 monotonic acquiredAt/now；15 秒有效期限，拒絕逆序/同時/未來/過期資料，UID nil/root unknown；tick/每次操作重新檢查期限。不是 OS 監測或簽章/active user 證據。無真正 SCDynamicStore/NSWorkspace 事件、XPC ownership binding；不得使用不可信 peer 或 user-supplied wire values。
+- clean revoke (無 checkpoint) 可重新明確 acquire；有任何 checkpoint (prepared/acknowledged/verified/failed) 撤銷後 reviewRequired，不自動授予新 owner，不重放、不自動 restore。服務異常有 owner、無效時計、模糊 console 及 journal error 保守鎖定；已存在 checkpoint 重啟鎖定。這不是硬體已安全的證據。沒有人工解鎖、硬體 restore、持久化 ownership token 或可信 crash proof；無 checkpoint 不保證實機安全。
+- begin/ack/verify 需 matching owner 且 fresh console observation，透過 private journal 持久化、驗證 feedback/readback；所有操作仍模擬，snapshot executionAuthorized/replayAllowed=false。任何 journal exception/failed checkpoint 鎖定。沒有 SafetyCoordinator 驅動或真實命令執行；P03-009 集成前不能聲稱端到端硬體生命週期。使用 P03-005 私有目錄及單 writer 合約，不對抗 same UID/跨程序競爭。
+- 9 XCTest 方法涵蓋預設拒絕、排他、clean handover、舊 token、切換中 checkpoint、verified disconnect、console expiry、時間異常、restart、journal failure/服務停止。BAT-102 與 BAT-094/108 部分模擬。
