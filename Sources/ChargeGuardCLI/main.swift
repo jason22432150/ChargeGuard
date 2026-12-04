@@ -15,7 +15,7 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: chargeguard-cli [--mock charging|holding|discharging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
 }

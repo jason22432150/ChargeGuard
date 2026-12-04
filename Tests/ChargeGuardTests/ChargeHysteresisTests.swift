@@ -11,7 +11,8 @@ final class ChargeHysteresisTests: XCTestCase {
                freshness: Freshness = .fresh, sleeping: Bool = false) -> PolicyInput {
         .init(settings: settings ?? active, freshness: freshness,
               snapshot: BatterySnapshot(sampledAt: date, source: source, presence: .present,
-                  powerSource: power, chargePercent: soc, isCharging: charging), sleeping: sleeping)
+                  powerSource: power, chargePercent: soc, isCharging: charging,
+                  adapterConnection: power == .adapter ? .connected : power == .battery ? .disconnected : .unknown), sleeping: sleeping)
     }
 
     func testInclusiveBoundariesAndFractions() {
@@ -85,12 +86,13 @@ final class ChargeHysteresisTests: XCTestCase {
                                                  memory: d.nextMemory).reason, .initialObservedCharging)
         }
     }
-    func testDischargeSettingStillHoldsForThisPhase() {
+    func testDischargeSettingStartsOnlyAboveTarget() {
         let settings = PolicySettings(enabled: true, limits: active.limits, aboveLimitMode: .discharge)
         let d = PolicyEngine.evaluate(input(95, charging: true, settings: settings))
-        XCTAssertEqual(d.intent, .inhibitCharging)
-        XCTAssertEqual(d.state, .holding)
+        XCTAssertEqual(d.intent, .forceDischarge)
+        XCTAssertEqual(d.state, .discharging)
         XCTAssertFalse(d.executionAuthorized)
+        XCTAssertEqual(PolicyEngine.evaluate(input(80, settings: settings)).intent, .inhibitCharging)
     }
     func testAllSOCValuesRealSourceNeverProducesIntent() {
         for soc in 0...100 {

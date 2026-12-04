@@ -3,7 +3,7 @@ import ChargeGuardCore
 
 public struct MockBatteryReader: BatteryReading {
     public enum Scenario: String, CaseIterable {
-        case charging, holding, discharging, absent, invalid
+        case charging, holding, discharging, pluggedDischarging, absent, invalid
     }
     public let scenario: Scenario
     public init(scenario: Scenario) { self.scenario = scenario }
@@ -13,13 +13,17 @@ public struct MockBatteryReader: BatteryReading {
         switch scenario {
         case .charging:
             entries = [.init(isInternal: true, isPresent: true, powerSource: .adapter,
-                             current: 60, maximum: 100, charging: true, fullMinutes: 45, systemHealth: .good)]
+                             current: 60, maximum: 100, charging: true, fullMinutes: 45, systemHealth: .good, adapterConnection: .connected)]
         case .holding:
             entries = [.init(isInternal: true, isPresent: true, powerSource: .adapter,
-                             current: 80, maximum: 100, charging: false)]
+                             current: 80, maximum: 100, charging: false, adapterConnection: .connected)]
         case .discharging:
             entries = [.init(isInternal: true, isPresent: true, powerSource: .battery,
-                             current: 40, maximum: 100, charging: false, emptyMinutes: 120)]
+                             current: 40, maximum: 100, charging: false, emptyMinutes: 120, adapterConnection: .disconnected)]
+        case .pluggedDischarging:
+            entries = [.init(isInternal: true, isPresent: true, powerSource: .battery,
+                             current: 90, maximum: 100, charging: false, emptyMinutes: 120,
+                             adapterConnection: .connected)]
         case .absent:
             entries = []
         case .invalid:
@@ -27,7 +31,7 @@ public struct MockBatteryReader: BatteryReading {
         }
         let basic = PowerSourceParser.parse(entries, at: Date(), source: .mock)
         guard basic.presence == .present, scenario != .invalid else { return basic }
-        let mA = scenario == .charging ? 2000 : scenario == .discharging ? -1000 : 0
+        let mA = scenario == .charging ? 2000 : (scenario == .discharging || scenario == .pluggedDischarging) ? -1000 : 0
         let data: [String: Any] = [
             "DesignCapacity": 6000, "AppleRawMaxCapacity": 4800,
             "AppleRawCurrentCapacity": Int((basic.chargePercent ?? 0) * 48),
@@ -39,6 +43,6 @@ public struct MockBatteryReader: BatteryReading {
         return BatterySnapshot(sampledAt: basic.sampledAt, source: basic.source,
             presence: basic.presence, powerSource: basic.powerSource, chargePercent: basic.chargePercent,
             isCharging: basic.isCharging, minutesToEmpty: basic.minutesToEmpty,
-            minutesToFull: basic.minutesToFull, details: details, systemHealth: basic.systemHealth)
+            minutesToFull: basic.minutesToFull, details: details, systemHealth: basic.systemHealth, adapterConnection: basic.adapterConnection)
     }
 }

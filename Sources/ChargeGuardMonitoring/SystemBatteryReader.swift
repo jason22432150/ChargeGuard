@@ -42,7 +42,7 @@ public struct SystemBatteryReader: BatteryReading {
         return BatterySnapshot(sampledAt: basic.sampledAt, source: basic.source,
             presence: basic.presence, powerSource: basic.powerSource, chargePercent: basic.chargePercent,
             isCharging: basic.isCharging, minutesToEmpty: basic.minutesToEmpty,
-            minutesToFull: basic.minutesToFull, details: details, systemHealth: basic.systemHealth)
+            minutesToFull: basic.minutesToFull, details: details, systemHealth: basic.systemHealth, adapterConnection: basic.adapterConnection)
         #else
         return BatterySnapshot(sampledAt: Date(), source: .unsupported, presence: .unknown)
         #endif

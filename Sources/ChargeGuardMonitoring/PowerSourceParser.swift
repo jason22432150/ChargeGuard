@@ -13,6 +13,7 @@ struct RawPowerSource {
     var emptyMinutes: Int?
     var fullMinutes: Int?
     var systemHealth: SystemBatteryHealth?
+    var adapterConnection: AdapterConnection = .unknown
 }
 
 enum PowerSourceParser {
@@ -31,7 +32,7 @@ enum PowerSourceParser {
             powerSource: item.powerSource,
             chargePercent: BatterySnapshot.percentage(current: item.current, maximum: item.maximum),
             isCharging: item.charging, minutesToEmpty: item.emptyMinutes, minutesToFull: item.fullMinutes,
-            systemHealth: item.systemHealth)
+            systemHealth: item.systemHealth, adapterConnection: item.adapterConnection)
     }
 
     static func integer(_ value: Any?) -> Int? {

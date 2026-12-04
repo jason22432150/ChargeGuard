@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ChargeLatch: String, Encodable, Sendable {
-    case charging, holding
+    case charging, holding, discharging, restoringAdapter
 }
 
 // Deliberately not Decodable: restart begins empty rather than trusting

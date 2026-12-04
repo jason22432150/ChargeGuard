@@ -9,7 +9,8 @@ final class PolicyEngineTests: XCTestCase {
     func snapshot(source: ReadingSource = .mock, presence: BatteryPresence = .present,
                   power: PowerSource = .adapter, soc: Double? = 60, charging: Bool? = true) -> BatterySnapshot {
         BatterySnapshot(sampledAt: date, source: source, presence: presence,
-                        powerSource: power, chargePercent: soc, isCharging: charging)
+                        powerSource: power, chargePercent: soc, isCharging: charging,
+                        adapterConnection: power == .adapter ? .connected : power == .battery ? .disconnected : .unknown)
     }
 
     func check(_ snapshot: BatterySnapshot?, freshness: Freshness = .fresh, sleeping: Bool = false,
