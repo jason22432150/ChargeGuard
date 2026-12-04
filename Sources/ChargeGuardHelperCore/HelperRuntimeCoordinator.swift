@@ -79,6 +79,10 @@ public final class HelperRuntimeCoordinator: @unchecked Sendable {
 
     private func revoke(_ now: TimeInterval) {
         faulted = true
+        if maintenanceActive {
+            maintenance = MaintenanceCoordinator.advance(.abort, memory: maintenance, now: now,
+                                                         simulationAllowed: simulationAllowed).nextMemory
+        }
         _ = try? control.serviceUnavailable(now: now)
         owner = nil
     }
@@ -95,12 +99,15 @@ public final class HelperRuntimeCoordinator: @unchecked Sendable {
     // Every time-bearing entry checks the shared ownership clock, service
     // evidence expiry, maintenance deadline and outstanding operation deadline.
     private func advanceTime(_ now: TimeInterval) throws {
-        do { _ = try control.tick(now: now) }
+        do {
+            _ = try control.tick(now: now)
+            try control.validateCheckpoint()
+        }
         catch { revoke(now); throw error }
         reconcileOwner()
         if let service, now - service.acquiredAt >= Self.serviceValidity {
             self.service = nil
-            if owner != nil { revoke(now) }
+            if owner != nil || maintenanceActive { revoke(now) }
         }
         if maintenanceActive {
             let d = MaintenanceCoordinator.advance(.tick, memory: maintenance, now: now,
@@ -173,6 +180,23 @@ public final class HelperRuntimeCoordinator: @unchecked Sendable {
                 service = nil
                 if owner != nil || maintenanceActive { revoke(now) }
                 throw RuntimeError.invalidObservation
+            }
+            // After a verified maintenance transaction, the next service
+            // observation must agree with its target. A fresh timestamp alone
+            // cannot establish that an unexpected installation is legitimate.
+            if maintenance.phase == .completed {
+                let consistent: Bool
+                if maintenance.kind == .remove {
+                    consistent = observation.installed == nil && observation.registration == .notRegistered && observation.stopped
+                } else {
+                    consistent = observation.installed == maintenance.target &&
+                        (observation.registration == .enabled || observation.registration == .requiresApproval)
+                }
+                guard consistent else {
+                    service = nil
+                    revoke(now)
+                    throw RuntimeError.invalidObservation
+                }
             }
             // A running owner cannot survive a manifest or registration change.
             if owner != nil && (!observation.ready || observation.installed != service?.installed) {

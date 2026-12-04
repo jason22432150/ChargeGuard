@@ -124,3 +124,5 @@ jobs:
           done
           if "$cli" --simulate all --watch; then exit 1; fi
           if "$cli" --mock charging --simulate all; then exit 1; fi
+      - name: P03 safety acceptance regression
+        run: swift test --skip-build --filter 'HelperRuntimeTests|ControlSessionTests|OperationJournalTests|MaintenanceCoordinatorTests|PeerSecurityTests|XPCTransportTests|SettingsStoreTests|IPCContractTests|HelperLifecycleTests|SafetyCoordinatorTests'

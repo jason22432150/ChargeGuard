@@ -151,6 +151,16 @@ final class SafetyCoordinatorTests: XCTestCase {
         XCTAssertEqual(tick.intent, .none)
         XCTAssertNil(tick.recoveryAttempt)
     }
+    func testInvalidChargePercentCannotCompleteRecovery() {
+        for soc in [Double.nan, Double.infinity, -1, 101] {
+            let restore = startRecovery()
+            let confirmed = step(.tick, 2, restore.nextMemory, feedback: ack())
+            let invalid = step(.sample, 3, confirmed.nextMemory, sample: sample(soc, at: 3))
+            XCTAssertEqual(invalid.status, .awaitingObservation)
+            XCTAssertEqual(invalid.intent, .none)
+            XCTAssertEqual(invalid.nextMemory.sleep.policyMemory.latch, .restoringAdapter)
+        }
+    }
     func testClockFaultAndDecisionTrace() throws {
         let start = step(.sample, 10, sample: sample(at: 10))
         let fault = step(.tick, 9, start.nextMemory)

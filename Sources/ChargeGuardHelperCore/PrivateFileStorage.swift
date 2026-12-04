@@ -51,7 +51,7 @@ internal final class PrivateFileStorage {
                 throw SettingsStoreError.ioFailure
             }
             if count == 0 { break }
-            guard result.count + count <= SettingsSchema.maximumBytes else {
+            guard result.count + count <= maximumBytes else {
                 throw SettingsStoreError.tooLarge
             }
             result.append(contentsOf: buffer.prefix(count))

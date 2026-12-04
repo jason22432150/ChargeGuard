@@ -129,6 +129,15 @@ public final class ControlSessionCoordinator {
         return token
     }
 
+    // Runtime preflight: re-read the checkpoint instead of relying only on
+    // the journal's cached state. Does not authorize or repair anything.
+    internal func validateCheckpoint() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        do { try journal.validateCheckpoint() }
+        catch { revoke(.journalFault, forceReview: true); throw error }
+    }
+
     private func validate(_ session: OwnerSession, now: TimeInterval) throws {
         try checkClock(now)
         guard simulationAllowed else { throw OwnershipError.simulationRequired }

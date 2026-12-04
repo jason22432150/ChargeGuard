@@ -169,6 +169,47 @@ final class HelperRuntimeTests: XCTestCase {
         XCTAssertEqual(rt.snapshot().ownership.status, .owned)
     }
 
+    func testMaintenanceEvidenceExpiresBeforeVerification() throws {
+        let rt = try setup(fixture(), stopped: true)
+        _ = try rt.requestMaintenance(.update, target: .init(build: 2), now: 0)
+        _ = try rt.acknowledgeMaintenance(.init(id: 1, kind: .update, succeeded: true), now: 9)
+        try rt.tick(now: 15)
+        XCTAssertTrue(rt.snapshot().reviewRequired)
+        XCTAssertEqual(rt.snapshot().maintenance, .reviewRequired)
+        _ = try rt.observeService(service(16, stopped: true, installed: .init(build: 2)), now: 16)
+        XCTAssertThrowsError(try rt.acquire(peer: peer, now: 16))
+    }
+
+    func testVerifiedMaintenanceRejectsUnexpectedInstalledBuild() throws {
+        let rt = try setup(fixture(), stopped: true)
+        _ = try rt.requestMaintenance(.update, target: .init(build: 2), now: 0)
+        _ = try rt.acknowledgeMaintenance(.init(id: 1, kind: .update, succeeded: true), now: 1)
+        _ = try rt.observeService(service(2, stopped: true, installed: .init(build: 2)), now: 2)
+        XCTAssertThrowsError(try rt.observeService(service(3), now: 3))
+        XCTAssertTrue(rt.snapshot().reviewRequired)
+        XCTAssertThrowsError(try rt.acquire(peer: peer, now: 3))
+    }
+
+    func testExternalCheckpointBlocksMaintenanceBeforeDispatch() throws {
+        let root = try fixture()
+        let rt = try setup(root, stopped: true)
+        // Deliberately inject an out-of-band writer in a private fixture.
+        let other = try OperationJournal(directoryURL: root, simulationAllowed: true)
+        _ = try other.begin(.forceDischarge, now: 0)
+        XCTAssertThrowsError(try rt.requestMaintenance(.remove, target: nil, now: 1))
+        XCTAssertTrue(rt.snapshot().reviewRequired)
+        XCTAssertEqual(try OperationJournal(directoryURL: root).startup().record?.phase, .prepared)
+    }
+
+    func testExternalCheckpointBlocksAcquisition() throws {
+        let root = try fixture()
+        let rt = try setup(root)
+        let other = try OperationJournal(directoryURL: root, simulationAllowed: true)
+        _ = try other.begin(.forceDischarge, now: 0)
+        XCTAssertThrowsError(try rt.acquire(peer: peer, now: 1))
+        XCTAssertTrue(rt.snapshot().reviewRequired)
+    }
+
     func testWireGateCannotCreateOwnerOrMaintenanceTransaction() throws {
         let rt = try setup(fixture())
         let gate = RequestSecurityGate(service: HelperService(), host: peer, clock: { 0 })

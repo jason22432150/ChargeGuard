@@ -149,6 +149,22 @@ public final class OperationJournal {
                      record: record)
     }
 
+    internal func validateCheckpoint() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try validateCheckpointLocked()
+    }
+
+    private func validateCheckpointLocked() throws {
+        do {
+            let current = try storage.readFile(Self.filename, maximumBytes: JournalCodec.maximumBytes)
+            guard try current.map(JournalCodec.decode) == record else { throw JournalError.integrityFailure }
+        } catch {
+            reviewRequired = true
+            throw error
+        }
+    }
+
     private func check(_ now: TimeInterval) throws {
         guard simulationAllowed else { throw JournalError.simulationRequired }
         guard !reviewRequired else { throw JournalError.reviewRequired }
@@ -159,13 +175,7 @@ public final class OperationJournal {
         lastNow = now
         // Detect external changes under the single-writer contract; this is
         // not a substitute for a cross-process lock or trusted filesystem.
-        do {
-            let current = try storage.readFile(Self.filename, maximumBytes: JournalCodec.maximumBytes)
-            guard try current.map(JournalCodec.decode) == record else { throw JournalError.integrityFailure }
-        } catch {
-            reviewRequired = true
-            throw error
-        }
+        try validateCheckpointLocked()
     }
 
     private func commit(_ next: JournalRecord) throws -> JournalRecord {

@@ -34,7 +34,7 @@ public enum MaintenanceReason: String, Encodable, Sendable {
     case requested, simulationRequired, busy, reviewRequired, invalidClock
     case unsafePreflight, staleObservation, incompatibleManifest, invalidVersionTransition
     case wrongFeedback, waiting, acknowledgementTimeout, operationFailed
-    case observationTimeout, observationMismatch, verified
+    case observationTimeout, observationMismatch, verified, interrupted
 }
 
 // Host-owned scripted observation, not a native launchd or hardware proof.
@@ -84,7 +84,7 @@ public enum MaintenanceEvent: Sendable {
     case request(MaintenanceKind, target: InstallationManifest?, observation: MaintenanceObservation)
     case acknowledge(MaintenanceFeedback)
     case observe(MaintenanceObservation)
-    case tick
+    case tick, abort
 }
 public struct MaintenanceDecision: Sendable {
     public let reason: MaintenanceReason
@@ -208,6 +208,8 @@ public enum MaintenanceCoordinator {
             state.phase = .completed
             state.deadline = nil
             return result(.verified)
+        case .abort:
+            return fault(.interrupted)
         case .tick:
             return result(.waiting)
         }
