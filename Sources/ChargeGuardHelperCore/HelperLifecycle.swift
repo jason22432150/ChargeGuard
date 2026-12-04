@@ -92,7 +92,9 @@ public enum HelperLifecycle {
         state.lastNow = now
         // Never carry a simulated ready state into a non-simulation evaluation.
         if !simulationAllowed {
+            let sequence = state.sequence
             state = LifecycleMemory()
+            state.sequence = sequence
             state.lastNow = now
             if case .observe(let registration) = event {
                 state.registration = registration

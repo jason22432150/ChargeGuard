@@ -95,6 +95,16 @@ final class HelperLifecycleTests: XCTestCase {
         XCTAssertEqual(readOnly.nextMemory.status, .unavailable)
         XCTAssertNil(readOnly.nextMemory.lastHealthyAt)
     }
+    func testReadOnlyTransitionCannotReuseOldProbeID() {
+        let first = step(.checkHealth, 1, enabled().nextMemory)
+        let readOnly = HelperLifecycle.advance(.observe(.enabled), memory: first.nextMemory, now: 2)
+        let observed = step(.observe(.enabled), 3, readOnly.nextMemory)
+        let second = step(.checkHealth, 4, observed.nextMemory)
+        XCTAssertEqual(second.probeID, 2)
+        let stale = step(.probe(.init(attemptID: 1, version: 1, reachable: true)), 5, second.nextMemory)
+        XCTAssertEqual(stale.reason, .staleProbe)
+        XCTAssertNotEqual(stale.nextMemory.status, .mockReady)
+    }
     func testRemovalWaitsForObservation() {
         var manager = MockServiceManager(status: .enabled)
         let d = step(.requestRemoval, 1, enabled().nextMemory)
