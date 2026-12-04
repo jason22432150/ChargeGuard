@@ -17,12 +17,12 @@ final class PolicyEngineTests: XCTestCase {
                file: StaticString = #filePath, line: UInt = #line) {
         let input = PolicyInput(settings: settings ?? active, freshness: freshness,
                                 snapshot: snapshot, sleeping: sleeping)
-        let decision = PolicyEngine.evaluate(input)
+        let decision = PolicyEngine.preflight(input)
         XCTAssertEqual(decision.state, state, file: file, line: line)
         XCTAssertEqual(decision.reason, reason, file: file, line: line)
         XCTAssertEqual(decision.intent, .none, file: file, line: line)
         XCTAssertFalse(decision.executionAuthorized, file: file, line: line)
-        XCTAssertEqual(decision, PolicyEngine.evaluate(input), file: file, line: line)
+        XCTAssertEqual(decision, PolicyEngine.preflight(input), file: file, line: line)
     }
 
     func testDefaultDisabledTakesPrecedence() {
@@ -61,7 +61,7 @@ final class PolicyEngineTests: XCTestCase {
         }
     }
     func testDecisionJSON() throws {
-        let value = PolicyEngine.evaluate(.init(settings: active, freshness: .fresh, snapshot: snapshot()))
+        let value = PolicyEngine.preflight(.init(settings: active, freshness: .fresh, snapshot: snapshot()))
         let data = try JSONEncoder().encode(value)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(json["state"] as? String, "readyForEvaluation")
