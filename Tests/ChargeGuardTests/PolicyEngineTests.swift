@@ -39,7 +39,8 @@ final class PolicyEngineTests: XCTestCase {
     func testInvalidTelemetry() {
         check(snapshot(presence: .absent), state: .blocked, reason: .noInternalBattery)
         check(snapshot(presence: .unknown), state: .blocked, reason: .batteryPresenceUnknown)
-        for soc in [nil, .some(-1), .some(101), .some(.nan), .some(.infinity)] {
+        let invalidValues: [Double?] = [nil, -1, 101, .nan, .infinity]
+        for soc in invalidValues {
             check(snapshot(soc: soc), state: .blocked, reason: .invalidChargePercent)
         }
         check(snapshot(power: .unknown), state: .blocked, reason: .unknownPowerSource)
