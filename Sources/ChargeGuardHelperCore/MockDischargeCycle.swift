@@ -5,6 +5,7 @@ import ChargeGuardHardware
 
 public enum DischargeCyclePhase: String, Encodable, Sendable {
     case ready, awaitingReadback, discharging, restored, noDischarge, reviewRequired
+    case awaitingSystemReadback, systemReleased
 }
 public enum DischargeCycleError: Error, Equatable, Sendable {
     case simulationRequired, unsupportedPolicy, invalidTransition
@@ -35,17 +36,18 @@ public final class MockDischargeCycle {
     private var policyReason: PolicyReason?
     private var snapshot: BatterySnapshot?
     private var temperature: ThermalSample?
+    private var handover: MockSystemHandover?
 
     public init(directoryURL: URL, snapshot: BatterySnapshot, settings: PolicySettings,
                 now: TimeInterval, simulationAllowed: Bool = false,
-                fault: MockHardwareFault = .none) throws {
+                fault: MockHardwareFault = .none, handoverFault: MockHardwareFault = .none) throws {
         guard simulationAllowed else { throw DischargeCycleError.simulationRequired }
         guard settings.aboveLimitMode == .discharge, settings.sleepChargingMode == .maintain else {
             throw DischargeCycleError.unsupportedPolicy
         }
         guard now.isFinite, now >= 0 else { throw HardwareError.invalidClock }
         backend = try MockHardwareBackend(snapshot: snapshot, simulationAllowed: true,
-                                          fault: fault, evolvingDischarge: true)
+                                          fault: fault, evolvingDischarge: true, handoverFault: handoverFault)
         self.settings = settings
         let rt = try HelperRuntimeCoordinator(directoryURL: directoryURL, simulationAllowed: true)
         try rt.observeConsole(uid: 501, acquiredAt: now, now: now)
@@ -146,8 +148,32 @@ public final class MockDischargeCycle {
             case .forceDischarge: phase = .discharging
             case .restoreAdapter: phase = .restored
             case .allowCharging, .inhibitCharging: phase = .noDischarge
+            case .restoreSystem: throw DischargeCycleError.unexpectedIntent
             }
             return status()
+        } catch { lockForReview(now); throw error }
+    }
+    public func beginSystemHandover(now: TimeInterval) throws -> SystemHandoverStatus {
+        guard (phase == .restored || phase == .noDischarge), record?.phase == .verified,
+              !settings.thermal.enabled else { throw SystemHandoverError.unsafeState }
+        do {
+            let tx = try MockSystemHandover.begin(runtime: runtime, backend: backend, owner: owner, now: now)
+            handover = tx
+            let result = tx.status(runtime: runtime)
+            record = result.record
+            phase = .awaitingSystemReadback
+            return result
+        } catch { lockForReview(now); throw error }
+    }
+
+    public func verifySystemHandover(now: TimeInterval) throws -> SystemHandoverStatus {
+        guard phase == .awaitingSystemReadback, let handover else { throw DischargeCycleError.invalidTransition }
+        do {
+            let result = try handover.verify(runtime: runtime, backend: backend, owner: owner, now: now)
+            record = result.record
+            phase = .systemReleased
+            self.handover = nil
+            return result
         } catch { lockForReview(now); throw error }
     }
 }

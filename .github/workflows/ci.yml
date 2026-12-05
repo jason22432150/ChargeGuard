@@ -249,3 +249,5 @@ jobs:
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression
         run: swift test --skip-build --filter 'MockDischargeCycleTests|MockChargingTransactionTests|HardwareBackendTests|SafetyCoordinatorTests'
+      - name: P04 mock system handover regression
+        run: swift test --skip-build --filter 'MockSystemHandoverTests|MockDischargeCycleTests|MockChargingTransactionTests|OperationJournalTests|ControlSessionTests'

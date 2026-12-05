@@ -59,6 +59,7 @@ public final class HelperRuntimeCoordinator: @unchecked Sendable {
     private var serviceWatermark: TimeInterval?
     private var pending: JournalRecord?
     private var recoveryAttempt: RecoveryAttempt?
+    private var lastVerified: JournalRecord?
     private var faulted = false
 
     public init(directoryURL: URL, simulationAllowed: Bool = false) throws {
@@ -223,6 +224,7 @@ public final class HelperRuntimeCoordinator: @unchecked Sendable {
             let session = try control.acquire(peer: peer, now: now)
             owner = session
             policy = .init()
+            lastVerified = nil
             return session
         }
     }
@@ -314,6 +316,28 @@ public final class HelperRuntimeCoordinator: @unchecked Sendable {
         }
     }
 
+    // Explicit terminal handover, never an automatic policy proposal. Only
+    // the internal concrete mock executor uses this entry point.
+    internal func prepareSystemRestoration(session: OwnerSession, now: TimeInterval) throws -> JournalRecord {
+        try withLock {
+            try validate(session, now: now)
+            guard pending == nil, let lastVerified,
+                  lastVerified.operation == .allowCharging || lastVerified.operation == .inhibitCharging ||
+                      lastVerified.operation == .restoreAdapter,
+                  policy.sleep.phase == .awake, policy.recovery.status == .idle,
+                  !policy.sleep.policyMemory.thermal.holding,
+                  policy.sleep.lastSettings?.thermal.enabled == false else {
+                throw RuntimeError.policyFault
+            }
+            do {
+                let r = try control.begin(.restoreSystem, session: session, now: now)
+                pending = r
+                recoveryAttempt = nil
+                return r
+            } catch { revoke(now); throw error }
+        }
+    }
+
     public func acknowledge(_ feedback: JournalAcknowledgement, session: OwnerSession,
                             now: TimeInterval) throws -> JournalRecord {
         try withLock {
@@ -363,6 +387,7 @@ public final class HelperRuntimeCoordinator: @unchecked Sendable {
                 self.pending = r
                 guard r.phase == .verified else { throw RuntimeError.operationFailed }
                 policy = nextPolicy
+                lastVerified = r
                 self.pending = nil
                 recoveryAttempt = nil
                 return r

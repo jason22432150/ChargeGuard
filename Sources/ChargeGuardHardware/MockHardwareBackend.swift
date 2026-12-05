@@ -17,6 +17,8 @@ public final class MockHardwareBackend: BatteryBackend {
     private let evolvingDischarge: Bool
     private let simulationAllowed: Bool
     private let fault: MockHardwareFault
+    private let handoverFault: MockHardwareFault
+    private var appliedFault: MockHardwareFault = .none
     private var lastNow: TimeInterval?
     private var seen = Set<UUID>()
     private var permission: ChargingPermission = .systemManaged
@@ -27,12 +29,13 @@ public final class MockHardwareBackend: BatteryBackend {
     private var pending: (request: HardwareRequest, acknowledgement: HardwareAcknowledgement)?
 
     public init(snapshot: BatterySnapshot, simulationAllowed: Bool = false, fault: MockHardwareFault = .none,
-                evolvingDischarge: Bool = false) throws {
+                evolvingDischarge: Bool = false, handoverFault: MockHardwareFault = .none) throws {
         guard snapshot.source == .mock else { throw HardwareError.invalidState }
         initial = snapshot
         self.simulationAllowed = simulationAllowed
         self.fault = fault
         self.evolvingDischarge = evolvingDischarge
+        self.handoverFault = handoverFault
     }
 
     private func clock(_ now: TimeInterval) throws {
@@ -72,6 +75,7 @@ public final class MockHardwareBackend: BatteryBackend {
             .init(requestID: request.id, backendID: id, command: request.command,
                   inhibitCharging: request.inhibitCharging, acknowledgedAt: now, status: status)
         }
+        let fault = request.command == .restoreSystem && handoverFault != .none ? handoverFault : self.fault
         if fault == .rejectBeforeApply {
             reviewRequired = true
             return reply(.rejected)
@@ -99,6 +103,7 @@ public final class MockHardwareBackend: BatteryBackend {
         }
         revision += 1
         applied = request.id
+        appliedFault = fault
         if fault == .loseAcknowledgementAfterApply {
             reviewRequired = true
             return reply(.uncertain)
@@ -131,7 +136,7 @@ public final class MockHardwareBackend: BatteryBackend {
         // Distinguish a preflight observation failure from loss of post-apply
         // readback. The latter must not prevent the initial policy sample.
         guard fault != .initialReadbackUnavailable,
-              !(fault == .readbackUnavailable && applied != nil) else {
+              appliedFault != .readbackUnavailable else {
             reviewRequired = true
             throw HardwareError.readbackUnavailable
         }

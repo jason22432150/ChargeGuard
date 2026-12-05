@@ -5,6 +5,7 @@ import ChargeGuardHardware
 
 public enum ChargingTransactionPhase: String, Encodable, Sendable {
     case ready, noOperation, awaitingReadback, verified, reviewRequired
+    case awaitingSystemReadback, systemReleased
 }
 public enum ChargingTransactionError: Error, Equatable, Sendable {
     case simulationRequired, unsupportedPolicy, invalidTransition
@@ -29,12 +30,13 @@ public final class MockChargingTransaction {
     private var record: JournalRecord?
     private var request: HardwareRequest?
     private var acknowledgement: HardwareAcknowledgement?
+    private var handover: MockSystemHandover?
 
     public init(directoryURL: URL, snapshot: BatterySnapshot, now: TimeInterval,
-                simulationAllowed: Bool = false, fault: MockHardwareFault = .none) throws {
+                simulationAllowed: Bool = false, fault: MockHardwareFault = .none, handoverFault: MockHardwareFault = .none) throws {
         guard simulationAllowed else { throw ChargingTransactionError.simulationRequired }
         guard now.isFinite, now >= 0 else { throw HardwareError.invalidClock }
-        backend = try MockHardwareBackend(snapshot: snapshot, simulationAllowed: true, fault: fault)
+        backend = try MockHardwareBackend(snapshot: snapshot, simulationAllowed: true, fault: fault, handoverFault: handoverFault)
         let rt = try HelperRuntimeCoordinator(directoryURL: directoryURL, simulationAllowed: true)
         // Fixed fictional host identity and service state for this fixture.
         // Neither is authenticated or obtained from the real OS.
@@ -139,6 +141,28 @@ public final class MockChargingTransaction {
             lockForReview(now: now)
             throw error
         }
+    }
+    public func beginSystemHandover(now: TimeInterval) throws -> SystemHandoverStatus {
+        guard phase == .verified else { throw SystemHandoverError.unsafeState }
+        do {
+            let tx = try MockSystemHandover.begin(runtime: runtime, backend: backend, owner: owner, now: now)
+            handover = tx
+            let result = tx.status(runtime: runtime)
+            record = result.record
+            phase = .awaitingSystemReadback
+            return result
+        } catch { lockForReview(now: now); throw error }
+    }
+
+    public func verifySystemHandover(now: TimeInterval) throws -> SystemHandoverStatus {
+        guard phase == .awaitingSystemReadback, let handover else { throw ChargingTransactionError.invalidTransition }
+        do {
+            let result = try handover.verify(runtime: runtime, backend: backend, owner: owner, now: now)
+            record = result.record
+            phase = .systemReleased
+            self.handover = nil
+            return result
+        } catch { lockForReview(now: now); throw error }
     }
 }
 #endif

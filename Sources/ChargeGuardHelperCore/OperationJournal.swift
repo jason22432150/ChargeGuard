@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 public enum JournalOperation: String, Codable, Sendable {
-    case allowCharging, inhibitCharging, forceDischarge, restoreAdapter
+    case allowCharging, inhibitCharging, forceDischarge, restoreAdapter, restoreSystem
 }
 public enum JournalPhase: String, Codable, Sendable {
     case prepared, acknowledged, verified, failed
@@ -52,11 +52,14 @@ public struct JournalReadback: Sendable {
     public let adapterConnected: Bool
     public let chargingPermitted: Bool
     public let forcedDischarge: Bool
+    public let systemManaged: Bool
     public init(id: UUID, operation: JournalOperation, acquiredAt: TimeInterval,
-                adapterConnected: Bool, chargingPermitted: Bool, forcedDischarge: Bool) {
+                adapterConnected: Bool, chargingPermitted: Bool, forcedDischarge: Bool,
+                systemManaged: Bool = false) {
         self.id = id; self.operation = operation; self.acquiredAt = acquiredAt
         self.adapterConnected = adapterConnected; self.chargingPermitted = chargingPermitted
         self.forcedDischarge = forcedDischarge
+        self.systemManaged = systemManaged
     }
 }
 
@@ -112,7 +115,7 @@ enum JournalCodec {
         case .failed:
             guard r.finishedAt != nil, r.failure != nil else { throw JournalError.integrityFailure }
         }
-        guard !r.inhibitCharging || (r.operation != .allowCharging && r.operation != .forceDischarge)
+        guard !r.inhibitCharging || (r.operation != .allowCharging && r.operation != .forceDischarge && r.operation != .restoreSystem)
         else { throw JournalError.integrityFailure }
         return r
     }
@@ -197,7 +200,7 @@ public final class OperationJournal {
         defer { lock.unlock() }
         try check(now)
         guard record == nil || record?.phase == .verified else { throw JournalError.operationPending }
-        guard !inhibitCharging || (operation != .allowCharging && operation != .forceDischarge)
+        guard !inhibitCharging || (operation != .allowCharging && operation != .forceDischarge && operation != .restoreSystem)
         else { throw JournalError.invalidConstraint }
         // Return prepared record only after file and directory sync succeed.
         return try commit(.init(id: UUID(), sessionID: sessionID, operation: operation,
@@ -241,6 +244,8 @@ public final class OperationJournal {
         case .restoreAdapter:
             matches = sample.adapterConnected && !sample.forcedDischarge &&
                 (!next.inhibitCharging || !sample.chargingPermitted)
+        case .restoreSystem:
+            matches = sample.adapterConnected && !sample.forcedDischarge && sample.systemManaged && !next.inhibitCharging
         }
         next.finishedAt = now
         if now - ack >= Self.observationTimeout {
