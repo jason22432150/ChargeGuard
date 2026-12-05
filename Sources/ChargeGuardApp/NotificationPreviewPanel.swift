@@ -35,7 +35,7 @@ final class NotificationPreviewModel: ObservableObject {
             saved = draft
             state = .loaded
             error = nil
-        } catch { self.error = "無法保存通知模擬偏好。" }
+        } catch { self.error = tr("無法保存通知模擬偏好。") }
     }
     func reset() {
         do {
@@ -45,7 +45,7 @@ final class NotificationPreviewModel: ObservableObject {
             state = .loaded
             error = nil
             resetTimeline()
-        } catch { self.error = "無法還原通知模擬偏好。" }
+        } catch { self.error = tr("無法還原通知模擬偏好。") }
     }
     func resetTimeline() {
         session = nil
@@ -66,7 +66,7 @@ final class NotificationPreviewModel: ObservableObject {
             elapsed = active.elapsed
             wall = active.wall
             error = nil
-        } catch { self.error = "模擬時間超出範圍或無法評估，請重設測試時間軸。" }
+        } catch { self.error = tr("模擬時間超出範圍或無法評估，請重設測試時間軸。") }
     }
     func preview(_ events: Set<NotificationEvent>) {
         run { $0.evaluate(events, preferences: draft) }
@@ -85,7 +85,7 @@ final class NotificationPreviewModel: ObservableObject {
         guard Bundle.main.bundleURL.pathExtension == "app",
               Bundle.main.bundleIdentifier == "org.chargeguard.development",
               Bundle.main.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL" else {
-            authorizationError = "請使用開發用 ChargeGuard.app 查詢，裸執行檔不支援。"
+            authorizationError = tr("請使用開發用 ChargeGuard.app 查詢，裸執行檔不支援。")
             return
         }
         let token = UUID()
@@ -103,7 +103,7 @@ final class NotificationPreviewModel: ObservableObject {
             guard let self, self.queryToken == token else { return }
             self.queryToken = nil
             self.checkingAuthorization = false
-            self.authorizationError = "權限查詢未及時回應，請重新查詢。"
+            self.authorizationError = tr("權限查詢未及時回應，請重新查詢。")
         }
     }
 }
@@ -116,35 +116,35 @@ struct NotificationPreviewPanel: View {
 
     private func eventName(_ event: NotificationEvent) -> String {
         switch event {
-        case .controlReviewRequired: return "控制需要人工檢查"
-        case .criticalBattery: return "嚴重低電量"
-        case .helperUnavailable: return "Helper 無法使用"
-        case .chargingOverheat: return "充電過熱"
-        case .dischargingOverheat: return "放電過熱"
-        case .overheat: return "電池過熱"
-        case .temperatureUnavailable: return "溫度資料無法取得"
-        case .lowBattery: return "低電量"
-        case .cooldownVerified: return "已驗證降溫恢復（模擬事件）"
+        case .controlReviewRequired: return tr("控制需要人工檢查")
+        case .criticalBattery: return tr("嚴重低電量")
+        case .helperUnavailable: return tr("Helper 無法使用")
+        case .chargingOverheat: return tr("充電過熱")
+        case .dischargingOverheat: return tr("放電過熱")
+        case .overheat: return tr("電池過熱")
+        case .temperatureUnavailable: return tr("溫度資料無法取得")
+        case .lowBattery: return tr("低電量")
+        case .cooldownVerified: return tr("已驗證降溫恢復（模擬事件）")
         }
     }
     private func dispositionName(_ disposition: NotificationDisposition) -> String {
         switch disposition {
-        case .preview: return "可預覽"
-        case .disabled: return "通知模擬關閉"
-        case .categoryDisabled: return "分類關閉"
-        case .mutedToday: return "今日靜音"
-        case .duplicate: return "重複事件抑制"
-        case .rateLimited: return "通知間隔限制"
-        case .invalidClock: return "時間異常"
+        case .preview: return tr("可預覽")
+        case .disabled: return tr("通知模擬關閉")
+        case .categoryDisabled: return tr("分類關閉")
+        case .mutedToday: return tr("今日靜音")
+        case .duplicate: return tr("重複事件抑制")
+        case .rateLimited: return tr("通知間隔限制")
+        case .invalidClock: return tr("時間異常")
         }
     }
     private func authorizationName(_ state: NotificationAuthorizationState) -> String {
         switch state {
-        case .notDetermined: return "尚未決定"
-        case .denied: return "未允許"
-        case .authorized: return "已授權"
-        case .provisional: return "暫時授權"
-        case .unknown: return "未知"
+        case .notDetermined: return tr("尚未決定")
+        case .denied: return tr("未允許")
+        case .authorized: return tr("已授權")
+        case .provisional: return tr("暫時授權")
+        case .unknown: return tr("未知")
         }
     }
     private func utc(_ date: Date) -> String {
@@ -155,62 +155,62 @@ struct NotificationPreviewPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("通知設定 · 僅模擬").font(.title2.weight(.semibold))
-                Text("通知偏好不會解除熱保護、改變電池控制，也不會發送 macOS 通知。")
+                Text(tr("通知設定 · 僅模擬")).font(.title2.weight(.semibold))
+                Text(tr("通知偏好不會解除熱保護、改變電池控制，也不會發送 macOS 通知。"))
                     .font(.callout).foregroundStyle(.secondary)
-                Toggle("啟用通知模擬", isOn: $model.draft.enabled)
-                Toggle("過熱及降溫提醒", isOn: $model.draft.thermalReminders)
-                Toggle("一般低電量提醒", isOn: $model.draft.batteryReminders)
-                Text("嚴重低電量及控制異常不受分類開關或過熱靜音影響；總開關仍會停止所有通知預覽。")
+                Toggle(tr("啟用通知模擬"), isOn: $model.draft.enabled)
+                Toggle(tr("過熱及降溫提醒"), isOn: $model.draft.thermalReminders)
+                Toggle(tr("一般低電量提醒"), isOn: $model.draft.batteryReminders)
+                Text(tr("嚴重低電量及控制異常不受分類開關或過熱靜音影響；總開關仍會停止所有通知預覽。"))
                     .font(.caption).foregroundStyle(.secondary)
                 if model.state == .needsReset {
-                    Text("設定格式不相容，原資料保留；須確認還原後才能保存。").font(.callout)
+                    Text(tr("設定格式不相容，原資料保留；須確認還原後才能保存。")).font(.callout)
                 }
                 HStack {
-                    Button("還原預設值…") { confirmReset = true }
+                    Button(tr("還原預設值…")) { confirmReset = true }
                     Spacer()
-                    Button("取消修改") { model.discard() }
-                    Button("保存模擬設定") { model.apply() }
+                    Button(tr("取消修改")) { model.discard() }
+                    Button(tr("保存模擬設定")) { model.apply() }
                         .disabled(model.state == .needsReset || model.draft == model.saved)
                 }
                 Divider()
-                Text("macOS 通知授權（唯讀）").font(.headline)
-                Button(model.checkingAuthorization ? "查詢中…" : "查詢目前權限") { model.inspectAuthorization() }
+                Text(tr("macOS 通知授權（唯讀）")).font(.headline)
+                Button(model.checkingAuthorization ? tr("查詢中…") : tr("查詢目前權限")) { model.inspectAuthorization() }
                     .disabled(model.checkingAuthorization)
                 if let value = model.authorization {
-                    Text("上次查詢：\(authorizationName(value.state))")
-                    Text("提示：\(value.alertsEnabled ? "開啟" : "關閉")；音效：\(value.soundsEnabled ? "開啟" : "關閉")")
+                    Text(tr("上次查詢：{0}", authorizationName(value.state)))
+                    Text(tr("提示：{0}；音效：{1}", value.alertsEnabled ? tr("開啟") : tr("關閉"), value.soundsEnabled ? tr("開啟") : tr("關閉")))
                         .font(.caption)
                 } else if let error = model.authorizationError {
                     Text(error).font(.caption)
-                } else { Text("尚未取得權限狀態").font(.caption) }
-                Text("即使系統已授權，本版本仍不具備通知發送功能。")
+                } else { Text(tr("尚未取得權限狀態")).font(.caption) }
+                Text(tr("即使系統已授權，本版本仍不具備通知發送功能。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Divider()
-                Text("通知測試時間軸（固定 UTC，非今天實際日期）").font(.headline)
+                Text(tr("通知測試時間軸（固定 UTC，非今天實際日期）")).font(.headline)
                 Text(utc(model.wall)).font(.caption.monospacedDigit())
-                Picker("模擬事件", selection: $event) {
+                Picker(tr("模擬事件"), selection: $event) {
                     ForEach(NotificationEvent.allCases, id: \.self) { item in
                         Text(eventName(item)).tag(item)
                     }
                 }
-                Toggle("同時加入嚴重低電量", isOn: $includeCritical)
+                Toggle(tr("同時加入嚴重低電量"), isOn: $includeCritical)
                 HStack {
-                    Button("測試通知") { model.preview(includeCritical ? [event, .criticalBattery] : [event]) }
-                    Button("模擬今日靜音") { model.mute() }
-                    Button("下一日") { model.nextDay() }
+                    Button(tr("測試通知")) { model.preview(includeCritical ? [event, .criticalBattery] : [event]) }
+                    Button(tr("模擬今日靜音")) { model.mute() }
+                    Button(tr("下一日")) { model.nextDay() }
                 }
                 HStack {
-                    Button("+30 秒") { model.advance(30) }
-                    Button("+300 秒") { model.advance(300) }
+                    Button(tr("+30 秒")) { model.advance(30) }
+                    Button(tr("+300 秒")) { model.advance(300) }
                     Spacer()
-                    Button("重設時間軸") { model.resetTimeline() }
+                    Button(tr("重設時間軸")) { model.resetTimeline() }
                 }
                 if let report = model.report {
                     if let until = report.thermalMuteUntil {
-                        Text("模擬靜音至：\(utc(until))").font(.caption)
-                    } else { Text("未靜音").font(.caption) }
-                    Text("上次測試結果（使用當時的草稿）").font(.caption)
+                        Text(tr("模擬靜音至：{0}", utc(until))).font(.caption)
+                    } else { Text(tr("未靜音")).font(.caption) }
+                    Text(tr("上次測試結果（使用當時的草稿）")).font(.caption)
                     ForEach(report.decisions, id: \.event) { decision in
                         HStack {
                             Text(eventName(decision.event))
@@ -220,14 +220,14 @@ struct NotificationPreviewPanel: View {
                     }
                 }
                 if let error = model.error { Text(error).font(.callout) }
-                Text("時間軸、靜音與測試歷史僅在本次 App 工作階段有效，不是實際系統通知。")
+                Text(tr("時間軸、靜音與測試歷史僅在本次 App 工作階段有效，不是實際系統通知。"))
                     .font(.caption).foregroundStyle(.secondary)
             }.padding(20)
         }
-        .alert("還原通知模擬設定？", isPresented: $confirmReset) {
-            Button("取消", role: .cancel) {}
-            Button("還原", role: .destructive) { model.reset() }
-        } message: { Text("只重設通知模擬偏好及測試時間軸，不修改 macOS 權限或其他設定。") }
+        .alert(tr("還原通知模擬設定？"), isPresented: $confirmReset) {
+            Button(tr("取消"), role: .cancel) {}
+            Button(tr("還原"), role: .destructive) { model.reset() }
+        } message: { Text(tr("只重設通知模擬偏好及測試時間軸，不修改 macOS 權限或其他設定。")) }
     }
 }
 #endif

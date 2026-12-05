@@ -156,7 +156,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P03 | Helper、IPC、權限及生命週期 | 模擬基礎 CI #26 通過；正式 Helper 待驗 |
 | CG-P04 | Intel / Apple Silicon 硬體控制可行性與實機驗證 | 軟體基礎 P04-001～010 CI #38 通過；實機控制未驗收 |
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 軟體基礎 P05-001～010 CI #49 通過；實體控制未驗收 |
-| CG-P06 | 選單列、設定、在地化 | 進行中：P06-001～007 CI #56 通過；P06-008 MagSafe 設定待 CI |
+| CG-P06 | 選單列、設定、在地化 | 進行中：P06-001～008 CI #57 通過；P06-009 多語言與引導待 CI |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 待開始 |
 
 ## 研究來源與限制
@@ -253,3 +253,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P06-007 通知模擬偏好與權限查詢](docs/CG-P06-007-notification-preview.md)
 
 - [CG-P06-008 MagSafe LED 模擬偏好](docs/CG-P06-008-magsafe-preferences.md)
+
+- [CG-P06-009 多語言與使用引導](docs/CG-P06-009-localization.md)

@@ -29,7 +29,7 @@ final class MenuBarAppearance: ObservableObject {
             loadState = .loaded
             errorMessage = nil
         } catch {
-            errorMessage = "無法保存設定。若資料版本不相容，請先明確還原預設值。"
+            errorMessage = tr("無法保存設定。若資料版本不相容，請先明確還原預設值。")
         }
     }
     func reset() {
@@ -40,7 +40,7 @@ final class MenuBarAppearance: ObservableObject {
             loadState = .loaded
             errorMessage = nil
         } catch {
-            errorMessage = "無法還原設定。"
+            errorMessage = tr("無法還原設定。")
         }
     }
     func recordVisibility(_ hidden: Bool) { actuallyHidden = hidden }
@@ -92,20 +92,20 @@ enum MenuBarIconRenderer {
     static func accessibilityLabel(for descriptor: MenuBarDescriptor) -> String {
         let phase: String
         switch descriptor.phase {
-        case .waiting: phase = "等待觀測"
-        case .observed: phase = "電池觀測"
-        case .noBattery: phase = "無內建電池"
-        case .unavailable: phase = "資料無法取得"
-        case .stale: phase = "資料已過期"
-        case .sleeping: phase = "休眠中"
-        case .fault: phase = "監測異常"
-        case .stopped: phase = "監測已停止"
+        case .waiting: phase = tr("等待觀測")
+        case .observed: phase = tr("電池觀測")
+        case .noBattery: phase = tr("無內建電池")
+        case .unavailable: phase = tr("資料無法取得")
+        case .stale: phase = tr("資料已過期")
+        case .sleeping: phase = tr("休眠中")
+        case .fault: phase = tr("監測異常")
+        case .stopped: phase = tr("監測已停止")
         }
         let indicator: String
         switch descriptor.indicator {
         case .none: indicator = ""
-        case .charging: indicator = "，充電中"
-        case .externalPower: indicator = "，外部供電"
+        case .charging: indicator = tr("，充電中")
+        case .externalPower: indicator = tr("，外部供電")
         }
         let suffix = descriptor.text.map { "，" + $0 } ?? ""
         return "ChargeGuard — " + phase + suffix + indicator

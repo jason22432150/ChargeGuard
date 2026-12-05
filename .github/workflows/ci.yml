@@ -478,3 +478,15 @@ jobs:
         run: swift test --skip-build --filter 'NotificationPreviewPreferencesTests|NotificationCoordinatorTests|PolicyPreviewPreferencesTests|P05IntegrationTests'
       - name: P06 MagSafe preference isolation and preview regression
         run: swift test --skip-build --filter 'MagSafePreferenceTests|MagSafeTests|PolicyPreviewPreferencesTests|NotificationPreviewPreferencesTests|P05IntegrationTests'
+      - name: P06 localization catalog and onboarding regression
+        run: |
+          swift test --skip-build --filter 'InterfaceLanguageTests|AppearancePreferencesTests|PolicyPreviewPreferencesTests|NotificationPreviewPreferencesTests|MagSafePreferenceTests'
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          catalog = Path("Sources/ChargeGuardCore/InterfaceLanguage.swift").read_text()
+          keys = set(re.findall(r'^        "([^"\n]+)": \(', catalog, re.M))
+          for path in Path("Sources/ChargeGuardApp").glob("*.swift"):
+              for key in re.findall(r'\btr\("([^"\n]+)"', path.read_text()):
+                  assert key in keys, (str(path), key)
+          PY

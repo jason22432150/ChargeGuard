@@ -33,40 +33,40 @@ struct ShellPanel: View {
     let quit: () -> Void
 
     private var statusText: String {
-        if model.lifecycle == .failed { return "監測異常" }
-        guard let value = model.presentation else { return "等待電池觀測" }
+        if model.lifecycle == .failed { return tr("監測異常") }
+        guard let value = model.presentation else { return tr("等待電池觀測") }
         switch value.phase {
-        case .waiting: return "等待電池觀測"
+        case .waiting: return tr("等待電池觀測")
         case .observed:
             if let percent = value.chargePercent { return "\(Int(percent.rounded(.down)))%" }
-            return "電量無法取得"
-        case .noBattery: return "無內建電池"
-        case .unavailable: return "電池資料無法取得"
-        case .stale: return "電池資料已過期"
-        case .sleeping: return "休眠中"
-        case .fault: return "監測異常"
-        case .stopped: return "監測已停止"
+            return tr("電量無法取得")
+        case .noBattery: return tr("無內建電池")
+        case .unavailable: return tr("電池資料無法取得")
+        case .stale: return tr("電池資料已過期")
+        case .sleeping: return tr("休眠中")
+        case .fault: return tr("監測異常")
+        case .stopped: return tr("監測已停止")
         }
     }
 
     private var powerText: String {
-        guard let value = model.presentation, value.phase == .observed else { return "未知" }
+        guard let value = model.presentation, value.phase == .observed else { return tr("未知") }
         switch value.powerSource {
-        case .adapter?: return "外部電源"
-        case .battery?: return "電池供電"
-        default: return "未知"
+        case .adapter?: return tr("外部電源")
+        case .battery?: return tr("電池供電")
+        default: return tr("未知")
         }
     }
 
     private var chargingText: String {
         guard let value = model.presentation, value.phase == .observed,
-              let charging = value.isCharging else { return "未知" }
-        return charging ? "充電中" : "未充電"
+              let charging = value.isCharging else { return tr("未知") }
+        return charging ? tr("充電中") : tr("未充電")
     }
 
     private var temperatureText: String {
         guard let value = model.presentation, value.phase == .observed,
-              let temperature = value.temperatureCandidateCelsius else { return "無法取得" }
+              let temperature = value.temperatureCandidateCelsius else { return tr("無法取得") }
         return String(format: "%.1f°C", temperature)
     }
 
@@ -79,35 +79,35 @@ struct ShellPanel: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("ChargeGuard").font(.headline)
-                    Text("開發預覽 · 唯讀介面").font(.caption).foregroundStyle(.secondary)
+                    Text(tr("開發預覽 · 唯讀介面")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Divider()
-            Text("電池狀態").font(.subheadline.weight(.semibold))
+            Text(tr("電池狀態")).font(.subheadline.weight(.semibold))
             Text(statusText).font(.title3.monospacedDigit())
             if let value = model.presentation, value.phase == .observed, let percent = value.chargePercent {
                 ProgressView(value: percent, total: 100)
-                    .accessibilityLabel("電池電量")
+                    .accessibilityLabel(tr("電池電量"))
                     .accessibilityValue("\(Int(percent.rounded(.down)))%")
             }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                GridRow { Text("供電來源"); Text(powerText) }
-                GridRow { Text("充電狀態"); Text(chargingText) }
-                GridRow { Text("溫度候選值"); Text(temperatureText).monospacedDigit() }
+                GridRow { Text(tr("供電來源")); Text(powerText) }
+                GridRow { Text(tr("充電狀態")); Text(chargingText) }
+                GridRow { Text(tr("溫度候選值")); Text(temperatureText).monospacedDigit() }
             }
             .font(.callout)
             BatteryDetailPanel(value: model.presentation)
-            Text("溫度為未經實機驗證的診斷觀測值。充放電、熱保護與 MagSafe 控制尚未開放。")
+            Text(tr("溫度為未經實機驗證的診斷觀測值。充放電、熱保護與 MagSafe 控制尚未開放。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
-            Button("偏好設定…", action: openPreferences)
+            Button(tr("偏好設定…"), action: openPreferences)
                 .keyboardShortcut(",", modifiers: .command)
             Divider()
             HStack {
                 Spacer()
-                Button("結束 ChargeGuard", action: quit)
+                Button(tr("結束 ChargeGuard"), action: quit)
                     .keyboardShortcut("q", modifiers: .command)
             }
         }
@@ -122,6 +122,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem?
     private var popover: NSPopover?
     private let model = BatteryPresentationModel()
+    private let general = GeneralPreferencesModel()
     private let appearance = MenuBarAppearance()
     private let policyPreview = PolicyPreviewModel()
     private let notificationPreview = NotificationPreviewModel()
@@ -159,6 +160,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             self?.applyVisibility(value.hideMenuBar)
         }
         _ = model.start()
+        if !general.saved.introductionRead { showPreferences() }
     }
 
     private func installMainMenu() {
@@ -166,11 +168,11 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu(title: "ChargeGuard")
-        let settings = NSMenuItem(title: "偏好設定…", action: #selector(openPreferencesAction(_:)), keyEquivalent: ",")
+        let settings = NSMenuItem(title: tr("偏好設定…"), action: #selector(openPreferencesAction(_:)), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
         appMenu.addItem(.separator())
-        let quit = NSMenuItem(title: "結束 ChargeGuard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: tr("結束 ChargeGuard"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApplication.shared
         appMenu.addItem(quit)
         appItem.submenu = appMenu
@@ -182,17 +184,18 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         if let preferencesWindow { return preferencesWindow }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 560),
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "ChargeGuard 偏好設定"
+        window.title = tr("ChargeGuard 偏好設定")
         window.isReleasedWhenClosed = false
         window.contentViewController = NSHostingController(rootView:
             TabView {
+                GeneralPreferencesPanel(model: general).tabItem { Text(tr("一般與關於")) }
                 ScrollView {
                     AppearancePreferencesPanel(appearance: appearance, quit: {
                         NSApplication.shared.terminate(nil)
                     })
-                }.tabItem { Text("外觀") }
-                PolicyPreviewPanel(model: policyPreview).tabItem { Text("策略模擬") }
-                NotificationPreviewPanel(model: notificationPreview).tabItem { Text("通知") }
+                }.tabItem { Text(tr("外觀")) }
+                PolicyPreviewPanel(model: policyPreview).tabItem { Text(tr("策略模擬")) }
+                NotificationPreviewPanel(model: notificationPreview).tabItem { Text(tr("通知")) }
                 MagSafePreferencesPanel(model: magSafePreview, policy: policyPreview).tabItem { Text("MagSafe") }
             }.frame(width: 480, height: 560))
         window.center()
