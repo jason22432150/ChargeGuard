@@ -523,3 +523,18 @@ jobs:
           test -f "$package/manifest.json"
           # No publication or GUI launch. Negative verification against wrong commit.
           if python3 -B scripts/package-dev-app.py --expected-commit 0000000000000000000000000000000000000000 --verify "$package"; then exit 1; fi
+          # P07-003: use this verified package, not an additional build or GUI launch.
+          python3 -B -m unittest discover -s scripts/tests -p 'test_gui_acceptance.py'
+          python3 -B scripts/gui-acceptance.py --expected-commit "$GITHUB_SHA" --package "$package" > "$RUNNER_TEMP/cg-gui-template.json"
+          python3 -B scripts/gui-acceptance.py --expected-commit "$GITHUB_SHA" --package "$package" --validate "$RUNNER_TEMP/cg-gui-template.json" > "$RUNNER_TEMP/cg-gui-summary.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          r = json.loads((root / "cg-gui-summary.json").read_text())
+          assert r["revision"] == "CG-P07-003-v1"
+          assert r["package"]["sourceCommit"] == os.environ["GITHUB_SHA"]
+          assert r["result"] == "pendingOperatorReview"
+          assert r["counts"] == {"pending":20,"pass":0,"fail":0,"notApplicable":0}
+          assert not any(r[k] for k in ("operatorAcknowledged","independentlyVerified","physicalMachineVerified","executionAuthorized","releaseAuthorized"))
+          PY
