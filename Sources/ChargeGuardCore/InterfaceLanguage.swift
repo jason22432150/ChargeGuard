@@ -316,6 +316,17 @@ public enum InterfaceStrings {
         "還原一般設定？": ("还原常规设置？", "Reset general settings?"),
         "只重設語言與引導狀態，不修改其他偏好。": ("只重置语言与引导状态，不修改其他偏好。", "Resets language and introduction status only."),
         "無法保存一般設定。": ("无法保存常规设置。", "Cannot save general settings."),
+        "尚未查詢登入項目": ("尚未查询登录项", "Login item not checked"),
+        "尚未註冊登入項目": ("尚未注册登录项", "Login item not registered"),
+        "需要系統核准": ("需要系统批准", "System approval required"),
+        "系統回報已啟用": ("系统报告已启用", "System reports enabled"),
+        "系統找不到登入項目": ("系统找不到登录项", "Login item not found"),
+        "登入自動啟動（唯讀）": ("登录自动启动（只读）", "Launch at login (read-only)"),
+        "查詢登入項目狀態": ("查询登录项状态", "Check login item status"),
+        "登入項目狀態不代表已驗證登入啟動；本版本不會註冊或移除登入項目。": ("登录项状态不代表已验证登录启动；本版本不会注册或移除登录项。", "Login item status is not verified launch behavior. This version does not register or remove login items."),
+        "正式啟用需確認簽署身分、安裝位置及使用者同意。": ("正式启用需确认签名身份、安装位置及用户同意。", "Enabling requires confirmed signing identity, installation location and user consent."),
+        "若需變更通知權限，請由使用者在 macOS 系統設定的通知頁面操作。": ("若需更改通知权限，请由用户在 macOS 系统设置的通知页面操作。", "To change notification permissions, use Notifications in macOS System Settings."),
+        "本版本只查詢通知授權，不會請求權限。正式授權請求需確認發行身分及使用者同意。": ("本版本只查询通知授权，不会请求权限。正式授权请求需确认发行身份及用户同意。", "This version only checks notification permission. Requests require confirmed distribution identity and user consent."),
     ]
     public static var keys: Set<String> { Set(catalog.keys) }
     public static func text(_ key: String, language: InterfaceLanguage, arguments: [String] = []) -> String {

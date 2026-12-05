@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import ChargeGuardCore
+import ChargeGuardMonitoring
 
 // A stable language for this process. No global AppleLanguages mutation.
 // Lazy initialization occurs on the GUI path, not the noninteractive check.
@@ -56,6 +57,19 @@ final class GeneralPreferencesModel: ObservableObject {
 struct GeneralPreferencesPanel: View {
     @ObservedObject var model: GeneralPreferencesModel
     @State private var confirmReset = false
+    @State private var loginStatus: LoginItemStatusReport?
+
+    private func loginName(_ state: LoginItemObservation) -> String {
+        switch state {
+        case .notQueried: return tr("尚未查詢登入項目")
+        case .unsupportedContext: return tr("請使用開發用 ChargeGuard.app 查詢，裸執行檔不支援。")
+        case .notRegistered: return tr("尚未註冊登入項目")
+        case .requiresApproval: return tr("需要系統核准")
+        case .enabled: return tr("系統回報已啟用")
+        case .notFound: return tr("系統找不到登入項目")
+        case .unknown: return tr("未知")
+        }
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -81,6 +95,18 @@ struct GeneralPreferencesPanel: View {
                 }
                 if let error = model.error { Text(error).font(.callout) }
                 Button(tr("還原預設值…")) { confirmReset = true }
+                Divider()
+                Text(tr("登入自動啟動（唯讀）")).font(.headline)
+                Button(tr("查詢登入項目狀態")) {
+                    loginStatus = LoginItemStatusReader.inspect(
+                        context: .init(bundle: .main), explicitUserAction: true)
+                }
+                Text(tr("上次查詢：{0}", loginName(loginStatus?.observation ?? .notQueried)))
+                    .font(.callout)
+                Text(tr("登入項目狀態不代表已驗證登入啟動；本版本不會註冊或移除登入項目。"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(tr("正式啟用需確認簽署身分、安裝位置及使用者同意。"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
                 Text(tr("版本：{0}（{1}）",
                     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—",

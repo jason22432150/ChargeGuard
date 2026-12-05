@@ -462,7 +462,8 @@ jobs:
           assert report["bundleIdentifier"] == info["CFBundleIdentifier"]
           assert report["agentBundle"] is True and report["monitoringImplemented"] is True
           assert not any(report[k] for k in ("physicalControlAvailable", "monitoringConnected", "notificationDeliveryAvailable", "nativeLEDControlAvailable", "helperInstallationAvailable", "executionAuthorized"))
-          assert all(report[k] is True for k in ("policySimulationOnly", "notificationSimulationOnly", "magSafeSimulationOnly"))
+          assert all(report[k] is True for k in ("policySimulationOnly", "notificationSimulationOnly", "magSafeSimulationOnly", "loginItemStatusInspectionImplemented"))
+          assert report["notificationAuthorizationRequestAvailable"] is False and report["loginItemMutationAvailable"] is False
           assert set(report["supportedInterfaceLanguages"]) == {"zh-Hant", "zh-Hans", "en"}
           PY
           if "$bundle/Contents/MacOS/chargeguard-app" --unknown; then exit 1; fi
@@ -571,3 +572,5 @@ jobs:
           assert r["qualification"] == "pendingOperatorReview"
           assert not any(r[k] for k in ("guiMeasured", "energyMeasured", "physicalMachineVerified", "executionAuthorized"))
           PY
+      - name: P07 explicit system integration status regression
+        run: swift test --skip-build --filter 'SystemIntegrationStatusTests|InterfaceLanguageTests|NotificationCoordinatorTests'

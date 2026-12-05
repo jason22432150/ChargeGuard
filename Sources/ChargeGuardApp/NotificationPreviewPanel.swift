@@ -82,9 +82,7 @@ final class NotificationPreviewModel: ObservableObject {
         guard !checkingAuthorization else { return }
         authorization = nil
         authorizationError = nil
-        guard Bundle.main.bundleURL.pathExtension == "app",
-              Bundle.main.bundleIdentifier == "org.chargeguard.development",
-              Bundle.main.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL" else {
+        guard DevelopmentIntegrationContext(bundle: .main).permitsStatusQuery(explicitUserAction: true) else {
             authorizationError = tr("請使用開發用 ChargeGuard.app 查詢，裸執行檔不支援。")
             return
         }
@@ -184,6 +182,12 @@ struct NotificationPreviewPanel: View {
                 } else if let error = model.authorizationError {
                     Text(error).font(.caption)
                 } else { Text(tr("尚未取得權限狀態")).font(.caption) }
+                if let value = model.authorization, value.state == .denied {
+                    Text(tr("若需變更通知權限，請由使用者在 macOS 系統設定的通知頁面操作。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(tr("本版本只查詢通知授權，不會請求權限。正式授權請求需確認發行身分及使用者同意。"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Text(tr("即使系統已授權，本版本仍不具備通知發送功能。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Divider()
