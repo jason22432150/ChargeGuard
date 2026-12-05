@@ -123,6 +123,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     private var popover: NSPopover?
     private let model = BatteryPresentationModel()
     private let appearance = MenuBarAppearance()
+    private let policyPreview = PolicyPreviewModel()
     private var iconSubscription: AnyCancellable?
     private var preferencesWindow: NSWindow?
     private var visibilitySubscription: AnyCancellable?
@@ -177,13 +178,19 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
 
     private func ensurePreferencesWindow() -> NSWindow {
         if let preferencesWindow { return preferencesWindow }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 420),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 560),
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "ChargeGuard 偏好設定"
         window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: AppearancePreferencesPanel(appearance: appearance, quit: {
-            NSApplication.shared.terminate(nil)
-        }))
+        window.contentViewController = NSHostingController(rootView:
+            TabView {
+                ScrollView {
+                    AppearancePreferencesPanel(appearance: appearance, quit: {
+                        NSApplication.shared.terminate(nil)
+                    })
+                }.tabItem { Text("外觀") }
+                PolicyPreviewPanel(model: policyPreview).tabItem { Text("策略模擬") }
+            }.frame(width: 480, height: 560))
         window.center()
         preferencesWindow = window
         return window
