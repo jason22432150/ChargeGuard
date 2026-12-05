@@ -281,3 +281,33 @@ jobs:
           if "$cli" --hardware-acceptance --mock; then exit 1; fi
           if "$cli" --hardware --hardware-acceptance; then exit 1; fi
           swift test --skip-build --filter 'HardwareAcceptanceTests|MockSystemHandoverTests|MockDischargeCycleTests|MockChargingTransactionTests'
+      - name: P05 thermal evidence isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --thermal-diagnose > "$RUNNER_TEMP/cg-thermal-system.json"
+          "$cli" --thermal-diagnose --mock > "$RUNNER_TEMP/cg-thermal-mock.json"
+          "$cli" --thermal-diagnose --mock > "$RUNNER_TEMP/cg-thermal-repeat.json"
+          cmp "$RUNNER_TEMP/cg-thermal-mock.json" "$RUNNER_TEMP/cg-thermal-repeat.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          system = json.loads((root / "cg-thermal-system.json").read_text())
+          mock = json.loads((root / "cg-thermal-mock.json").read_text())
+          for r in (system, mock):
+              assert r["schemaVersion"] == 1
+              assert not any(r[k] for k in ("physicalSensorVerified", "physicalPolicyAvailable", "executionAuthorized"))
+              e = r["evidence"]
+              assert not any(e[k] for k in ("physicallyVerified", "usableForPhysicalPolicy", "executionAuthorized"))
+          assert not system["simulated"] and "smc" not in system
+          assert system["evidence"]["source"] == "registryCandidate"
+          assert system["evidence"]["status"] != "simulationOnly"
+          assert mock["simulated"] and mock["evidence"]["status"] == "simulationOnly"
+          assert mock["evidence"]["candidateCelsius"] == 36
+          assert all(not r["usableForPolicy"] for r in mock["smc"]["readings"])
+          PY
+          if "$cli" --thermal-diagnose --mock holding; then exit 1; fi
+          if "$cli" --hardware --thermal-diagnose; then exit 1; fi
+          swift test --skip-build --filter 'ThermalEvidenceTests|ThermalPolicyTests|SMCDiagnosticTests'
