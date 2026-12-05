@@ -128,7 +128,14 @@ final class MonitorThermalCoordinatorTests: XCTestCase {
         monitor.stop()
         let next = try MonitorThermalCoordinator()
         XCTAssertTrue(monitor.start { update in
-            XCTAssertNoThrow(try next.consume(update))
+            do {
+                let restarted = try next.consume(update)
+                XCTAssertEqual(restarted.battery.reason, .startup)
+                XCTAssertEqual(restarted.thermal.generation, 0)
+                XCTAssertEqual(restarted.thermal.evidence?.candidateCelsius, 36)
+            } catch {
+                XCTFail("Restarted monitor stream failed: \(error)")
+            }
             XCTAssertNotEqual(update.stamp?.sessionID, reports.first?.battery.stamp?.sessionID)
         })
     }
