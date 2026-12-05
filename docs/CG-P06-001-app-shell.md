@@ -1,0 +1,13 @@
+# CG-P06-001 — 原生選單列 App 骨架
+前置 CI #49 (47489854762) success，361 XCTest methods；P05 軟體基礎 10/10，實體控制門檻維持 0/9。
+## Implementation
+SwiftPM chargeguard-app executable target ChargeGuardApp, depends only Core and Monitoring (transitive graph limited to these three targets). AppKit NSApplication accessory, NSStatusItem template SF Symbol battery.100 (CG fallback), NSPopover transient with SwiftUI NSHostingController, basic Traditional Chinese panel, explicit development/read-only label and quit button, teardown removes status item. Main thread, no monitor started yet, no Helper/Hardware/IPC/XPC dependency, no settings mutation, no permissions, no login item, network, assertion or native writer. macOS 13 deployment target (actual versions/architectures not yet qualified), nonmacOS stub fails closed. No formal icon variants/preferences/details until later tasks.
+## Local development bundle
+After CI succeeds, from repository root on macOS with Swift/Xcode tools already installed:
+```sh
+bundle="$(bash scripts/build-dev-app.sh)"
+open "$bundle"
+```
+First command builds GUI product, creates unique private .build/ChargeGuard-dev.XXXXXX/ChargeGuard.app, copies checked-in Info.plist and executable, validates plist, prints bundle path. It does not overwrite other bundles, install to /Applications or use sudo. Second opens that exact locally built app; menu bar icon opens/closes panel, quit button exits. If build fails, do not run open; use a shell with set -e or run commands separately. No security bypass required or requested; if macOS refuses launch, stop and report message. The development bundle has provisional org.chargeguard.development identifier, version 0.1.0/build 1, LSUIElement true, no distribution signing/notarization or entitlements. Native Swift linker may supply an ad-hoc signature; no claim of signed distribution. No .app is committed or published. Repeated local builds make separate output directories.
+## CI and limitations
+Existing 361 XCTest methods retained; no new XCTest method. New automated step builds and validates exact development bundle contents, plist, recursive SwiftPM target dependencies, bundled executable --self-check (no NSApplication or sensor access), invalid argument rejection. Not a GUI launch test. Actual menu bar click/popover/quit, dark/light/multiple displays, Intel/ARM launch and OS compatibility require later real-machine tests. No actual battery/temperature display; P06-002 connects BatteryMonitor and ReadOnlyPresentationSession with monotonic UI freshness, cleanup and explicit unavailable states. P06-003/004 icon/panel details, later preferences/notifications/localization. Provisional bundle ID/version and UI shell design are implementation defaults, not final distribution identity.

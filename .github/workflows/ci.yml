@@ -416,3 +416,51 @@ jobs:
           swift test --skip-build --filter 'MagSafeTests|HardwareAcceptanceTests|MockSleepChargingCycleTests'
       - name: P05 integrated safety and read-only presentation acceptance
         run: swift test --skip-build --filter 'P05IntegrationTests|ThermalEvidenceTests|ThermalSamplingTests|MockThermalChargingTests|MockThermalDischargeTests|MockCooldownCycleTests|NotificationCoordinatorTests|MonitorThermalCoordinatorTests|MockSleepChargingCycleTests|MagSafeTests'
+      - name: P06 development GUI bundle and dependency isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift package dump-package > "$RUNNER_TEMP/cg-package.json"
+          bundle="$(bash scripts/build-dev-app.sh)"
+          export CG_DEV_BUNDLE="$bundle"
+          "$bundle/Contents/MacOS/chargeguard-app" --self-check > "$RUNNER_TEMP/cg-app-check.json"
+          python3 - <<'PY'
+          import json, os, plistlib
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          pkg = json.loads((root / "cg-package.json").read_text())
+          targets = {t["name"]: t for t in pkg["targets"]}
+          allowed = {"ChargeGuardApp", "ChargeGuardCore", "ChargeGuardMonitoring"}
+          def deps(name):
+              result = set()
+              for d in targets[name]["dependencies"]:
+                  assert len(d) == 1
+                  kind, values = next(iter(d.items()))
+                  assert kind in ("byName", "target"), d
+                  result.add(values[0])
+              return result
+          seen, pending = set(), ["ChargeGuardApp"]
+          while pending:
+              name = pending.pop()
+              assert name in allowed, name
+              if name in seen:
+                  continue
+              seen.add(name)
+              pending.extend(deps(name))
+          assert seen == allowed
+          bundle = Path(os.environ["CG_DEV_BUNDLE"])
+          with (bundle / "Contents/Info.plist").open("rb") as f:
+              info = plistlib.load(f)
+          assert info["CFBundleIdentifier"] == "org.chargeguard.development"
+          assert info["LSUIElement"] is True and info["CFBundlePackageType"] == "APPL"
+          assert info["LSMinimumSystemVersion"] == "13.0"
+          assert info["CFBundleExecutable"] == "chargeguard-app"
+          assert set(p.name for p in (bundle / "Contents").iterdir()) == {"Info.plist", "MacOS"}
+          assert set(p.name for p in (bundle / "Contents/MacOS").iterdir()) == {"chargeguard-app"}
+          report = json.loads((root / "cg-app-check.json").read_text())
+          assert report["schemaVersion"] == 1
+          assert report["bundleIdentifier"] == info["CFBundleIdentifier"]
+          assert report["agentBundle"] is True
+          assert not any(report[k] for k in ("physicalControlAvailable", "monitoringConnected", "notificationDeliveryAvailable", "executionAuthorized"))
+          PY
+          if "$bundle/Contents/MacOS/chargeguard-app" --unknown; then exit 1; fi
