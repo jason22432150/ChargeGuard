@@ -460,7 +460,9 @@ jobs:
           report = json.loads((root / "cg-app-check.json").read_text())
           assert report["schemaVersion"] == 1
           assert report["bundleIdentifier"] == info["CFBundleIdentifier"]
-          assert report["agentBundle"] is True
+          assert report["agentBundle"] is True and report["monitoringImplemented"] is True
           assert not any(report[k] for k in ("physicalControlAvailable", "monitoringConnected", "notificationDeliveryAvailable", "executionAuthorized"))
           PY
           if "$bundle/Contents/MacOS/chargeguard-app" --unknown; then exit 1; fi
+      - name: P06 read-only presentation lifecycle regression
+        run: swift test --skip-build --filter 'BatteryPresentationModelTests|P05IntegrationTests|MonitorThermalCoordinatorTests|MonitorTests'

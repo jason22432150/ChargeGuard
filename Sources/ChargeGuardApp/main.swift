@@ -15,6 +15,7 @@ func selfCheck() -> Int32 {
         "agentBundle": bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool == true,
         "physicalControlAvailable": false,
         "monitoringConnected": false,
+        "monitoringImplemented": true,
         "notificationDeliveryAvailable": false,
         "executionAuthorized": false
     ]
@@ -26,7 +27,46 @@ func selfCheck() -> Int32 {
 }
 
 struct ShellPanel: View {
+    @ObservedObject var model: BatteryPresentationModel
     let quit: () -> Void
+
+    private var statusText: String {
+        if model.lifecycle == .failed { return "監測異常" }
+        guard let value = model.presentation else { return "等待電池觀測" }
+        switch value.phase {
+        case .waiting: return "等待電池觀測"
+        case .observed:
+            if let percent = value.chargePercent { return String(format: "%.0f%%", percent) }
+            return "電量無法取得"
+        case .noBattery: return "無內建電池"
+        case .unavailable: return "電池資料無法取得"
+        case .stale: return "電池資料已過期"
+        case .sleeping: return "休眠中"
+        case .fault: return "監測異常"
+        case .stopped: return "監測已停止"
+        }
+    }
+
+    private var powerText: String {
+        guard let value = model.presentation, value.phase == .observed else { return "未知" }
+        switch value.powerSource {
+        case .adapter?: return "外部電源"
+        case .battery?: return "電池供電"
+        default: return "未知"
+        }
+    }
+
+    private var chargingText: String {
+        guard let value = model.presentation, value.phase == .observed,
+              let charging = value.isCharging else { return "未知" }
+        return charging ? "充電中" : "未充電"
+    }
+
+    private var temperatureText: String {
+        guard let value = model.presentation, value.phase == .observed,
+              let temperature = value.temperatureCandidateCelsius else { return "無法取得" }
+        return String(format: "%.1f°C", temperature)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -41,9 +81,14 @@ struct ShellPanel: View {
             }
             Divider()
             Text("電池狀態").font(.subheadline.weight(.semibold))
-            Text("尚未連接即時監測")
-                .font(.title3)
-            Text("目前僅提供選單列介面骨架。充放電、熱保護與 MagSafe 控制尚未開放。")
+            Text(statusText).font(.title3.monospacedDigit())
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                GridRow { Text("供電來源"); Text(powerText) }
+                GridRow { Text("充電狀態"); Text(chargingText) }
+                GridRow { Text("溫度候選值"); Text(temperatureText).monospacedDigit() }
+            }
+            .font(.callout)
+            Text("溫度為未經實機驗證的診斷觀測值。充放電、熱保護與 MagSafe 控制尚未開放。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -59,18 +104,18 @@ struct ShellPanel: View {
     }
 }
 
-// All AppKit interactions occur on the main thread. No monitor or background
-// service is started by this shell. P06-002 will own that lifecycle.
+// Main-thread ownership: one model for the app lifetime, independent of the panel.
 final class ShellDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem?
     private var popover: NSPopover?
+    private let model = BatteryPresentationModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item = status
         let panel = NSPopover()
         panel.behavior = .transient
-        panel.contentViewController = NSHostingController(rootView: ShellPanel(quit: {
+        panel.contentViewController = NSHostingController(rootView: ShellPanel(model: model, quit: {
             NSApplication.shared.terminate(nil)
         }))
         popover = panel
@@ -87,6 +132,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         button.setAccessibilityLabel("ChargeGuard")
         button.target = self
         button.action = #selector(togglePanel(_:))
+        _ = model.start()
     }
 
     @objc private func togglePanel(_ sender: Any?) {
@@ -94,11 +140,13 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            model.refresh()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.stop()
         popover?.close()
         popover = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
