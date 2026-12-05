@@ -27,6 +27,19 @@ final class InterfaceLanguageTests: XCTestCase {
         XCTAssertEqual(InterfaceLanguageChoice.simplified.resolve(preferredLanguages: ["en"]), .simplified)
         XCTAssertEqual(InterfaceLanguageChoice.english.resolve(preferredLanguages: ["zh-TW"]), .english)
     }
+    // Script properties can include shared punctuation (e.g. U+00B7).
+    // Inspect Unicode ideographs instead of script membership, retaining
+    // coverage for supplementary-plane CJK characters.
+    private func containsIdeographicText(_ text: String) -> Bool {
+        text.unicodeScalars.contains { $0.properties.isIdeographic }
+    }
+    func testEnglishIdeographGuardDistinguishesPunctuation() {
+        XCTAssertFalse(containsIdeographicText("Development preview · Read-only"))
+        XCTAssertFalse(containsIdeographicText("Alerts: on; sounds: off — 80%"))
+        XCTAssertTrue(containsIdeographicText("Battery 電池"))
+        XCTAssertTrue(containsIdeographicText("Battery 电池"))
+        XCTAssertTrue(containsIdeographicText("Battery 𠀀"))
+    }
     func testAllCatalogEntriesAndPlaceholders() {
         XCTAssertGreaterThan(InterfaceStrings.keys.count, 150)
         for key in InterfaceStrings.keys {
@@ -38,7 +51,7 @@ final class InterfaceLanguageTests: XCTestCase {
                 XCTAssertEqual(value.contains("ONE"), key.contains("{0}"), key)
                 XCTAssertEqual(value.contains("TWO"), key.contains("{1}"), key)
                 if language == .english {
-                    XCTAssertNil(value.range(of: #"\p{Han}"#, options: .regularExpression), key)
+                    XCTAssertFalse(containsIdeographicText(value), key)
                 }
             }
         }
