@@ -529,9 +529,13 @@ jobs:
           import json, os
           from pathlib import Path
           r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-security-audit.json").read_text())
-          assert r["revision"] == "CG-P07-007-v1" and r["sourceCommit"] == os.environ["GITHUB_SHA"]
+          assert r["revision"] == "CG-P07-007-v2" and r["sourceCommit"] == os.environ["GITHUB_SHA"]
           assert r["developmentPackageIntegrityMatched"] is True
           assert r["signature"]["signatureObservation"] in ("unsigned", "adHoc")
+          assert r["signatureScope"] == "standaloneExactByteCopy" and r["bundleSignatureVerified"] is False
+          if r["signature"]["signatureObservation"] == "adHoc":
+              assert r["signature"]["executableSignatureVerified"] is True
+              assert r["signature"]["entitlementCount"] == 0
           assert len(r["blockers"]) == 10 and r["qualification"] == "pendingOperatorReview"
           assert not any(r[k] for k in ("distributionSigned", "notarized", "gatekeeperAccepted", "physicalMachineVerified", "releaseAuthorized", "executionAuthorized"))
           PY

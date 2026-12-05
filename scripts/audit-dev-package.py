@@ -7,14 +7,16 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 spec = importlib.util.spec_from_file_location("packager", Path(__file__).with_name("package-dev-app.py"))
 p = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p)
 require, Error = p.require, p.Error
-REVISION = "CG-P07-007-v1"
+REVISION = "CG-P07-007-v2"
 PLIST_KEYS = {
     "CFBundleDevelopmentRegion", "CFBundleDisplayName", "CFBundleExecutable",
     "CFBundleIdentifier", "CFBundleInfoDictionaryVersion", "CFBundleName",
@@ -78,13 +80,40 @@ def parse_signature(code, stderr, entitlements, verified):
             "entitlementsInspected": True, "entitlementCount": 0}
 
 
-def inspect_signature(exe):
-    displayed = call(["/usr/bin/codesign", "--display", "--verbose=4",
-                      "--entitlements", "-", "--xml", str(exe)])
-    verified = False
-    if displayed.returncode == 0:
-        verified = call(["/usr/bin/codesign", "--verify", "--strict", str(exe)]).returncode == 0
-    return parse_signature(displayed.returncode, displayed.stderr, displayed.stdout, verified)
+def verification_diagnostic(result, path):
+    # Bounded, single-line diagnostic; omit the temporary absolute path.
+    message = result.stderr.decode("utf-8", errors="replace").replace(str(path), "<executable>")
+    message = " ".join(message.split())[:512]
+    return repr(message) if message else "no stderr"
+
+
+def inspect_signature(exe, expected_digest):
+    # The Swift linker can sign a standalone Mach-O before packaging. Once
+    # placed under Contents/MacOS, codesign may interpret the code as a bundle
+    # whose Info.plist/resources have not been sealed. Inspect a byte-identical
+    # standalone copy, never re-sign or strip the original signature.
+    p.regular(exe, 0o755)
+    require(p.digest(exe) == expected_digest, "Executable differs from manifest")
+    with tempfile.TemporaryDirectory(prefix="chargeguard-signature-audit-") as scratch:
+        copy = Path(scratch) / "chargeguard-app"
+        shutil.copyfile(exe, copy)
+        copy.chmod(0o755)
+        require(p.digest(copy) == expected_digest, "Inspection copy differs from manifest")
+        displayed = call(["/usr/bin/codesign", "--display", "--verbose=4",
+                          "--entitlements", "-", "--xml", str(copy)])
+        verified = False
+        if displayed.returncode == 0:
+            result = call(["/usr/bin/codesign", "--verify", "--strict", str(copy)])
+            require(result.returncode == 0,
+                    "Standalone executable signature verification failed: " +
+                    verification_diagnostic(result, copy))
+            verified = True
+        elif "code object is not signed at all" not in displayed.stderr.decode("utf-8", errors="replace").lower():
+            raise Error("Signature display failed: " + verification_diagnostic(displayed, copy))
+        report = parse_signature(displayed.returncode, displayed.stderr, displayed.stdout, verified)
+        require(p.digest(copy) == expected_digest and p.digest(exe) == expected_digest,
+                "Executable changed during inspection")
+        return report
 
 
 def summarize_libraries(raw):
@@ -113,7 +142,7 @@ def audit(root, expected):
     manifest = p.verify(root, expected)
     validate_metadata(p.validate_plist(root / p.PLIST))
     exe = root / p.EXEC
-    signature = inspect_signature(exe)
+    signature = inspect_signature(exe, manifest["files"][p.EXEC]["sha256"])
     linked = call(["/usr/bin/otool", "-L", str(exe)])
     require(linked.returncode == 0, "Cannot inspect linked libraries")
     libraries = summarize_libraries(linked.stdout)
@@ -122,6 +151,8 @@ def audit(root, expected):
         "schemaVersion": 1, "revision": REVISION, "sourceCommit": expected,
         "executableSHA256": manifest["files"][p.EXEC]["sha256"],
         "developmentPackageIntegrityMatched": True,
+        "signatureScope": "standaloneExactByteCopy",
+        "bundleSignatureVerified": False,
         "signature": signature, "linkedLibraryCounts": libraries,
         "linkageNeedsReview": any(libraries[k] for k in ("privateFramework", "runtimeRelative", "other")),
         "blockers": list(BLOCKERS), "qualification": "pendingOperatorReview",
