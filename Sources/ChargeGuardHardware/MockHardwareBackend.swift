@@ -19,6 +19,7 @@ public final class MockHardwareBackend: BatteryBackend {
     private let simulationAllowed: Bool
     private let fault: MockHardwareFault
     private let handoverFault: MockHardwareFault
+    private let allowChargingFault: MockHardwareFault
     private var appliedFault: MockHardwareFault = .none
     private var lastNow: TimeInterval?
     private var seen = Set<UUID>()
@@ -31,7 +32,8 @@ public final class MockHardwareBackend: BatteryBackend {
 
     public init(snapshot: BatterySnapshot, simulationAllowed: Bool = false, fault: MockHardwareFault = .none,
                 evolvingDischarge: Bool = false, handoverFault: MockHardwareFault = .none,
-                correlatedChargingTelemetry: Bool = false) throws {
+                correlatedChargingTelemetry: Bool = false,
+                allowChargingFault: MockHardwareFault = .none) throws {
         guard snapshot.source == .mock else { throw HardwareError.invalidState }
         initial = snapshot
         self.simulationAllowed = simulationAllowed
@@ -39,6 +41,7 @@ public final class MockHardwareBackend: BatteryBackend {
         self.evolvingDischarge = evolvingDischarge
         self.correlatedChargingTelemetry = correlatedChargingTelemetry
         self.handoverFault = handoverFault
+        self.allowChargingFault = allowChargingFault
     }
 
     private func clock(_ now: TimeInterval) throws {
@@ -78,7 +81,12 @@ public final class MockHardwareBackend: BatteryBackend {
             .init(requestID: request.id, backendID: id, command: request.command,
                   inhibitCharging: request.inhibitCharging, acknowledgedAt: now, status: status)
         }
-        let fault = request.command == .restoreSystem && handoverFault != .none ? handoverFault : self.fault
+        let fault: MockHardwareFault
+        if request.command == .restoreSystem && handoverFault != .none {
+            fault = handoverFault
+        } else if request.command == .allowCharging && allowChargingFault != .none {
+            fault = allowChargingFault
+        } else { fault = self.fault }
         if fault == .rejectBeforeApply {
             reviewRequired = true
             return reply(.rejected)

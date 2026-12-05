@@ -17,6 +17,7 @@ public struct ChargingTransactionStatus: Encodable, Sendable {
     public let runtime: RuntimeSnapshot
     public let policyReason: PolicyReason?
     public let thermalInhibitRequired: Bool
+    public let coolingSince: TimeInterval?
     public let simulated = true
     public let executionAuthorized = false
 }
@@ -29,6 +30,8 @@ public final class MockChargingTransaction {
     private let backend: MockHardwareBackend
     private let owner: OwnerSession
     private let thermalFixture: Bool
+    private let continuousThermal: Bool
+    private var coolingSince: TimeInterval?
     private var policyReason: PolicyReason?
     private var thermalInhibitRequired = false
     private var phase: ChargingTransactionPhase = .ready
@@ -46,12 +49,15 @@ public final class MockChargingTransaction {
 
     internal init(directoryURL: URL, snapshot: BatterySnapshot, now: TimeInterval,
                   simulationAllowed: Bool, fault: MockHardwareFault, handoverFault: MockHardwareFault = .none,
-                  thermalFixture: Bool) throws {
+                  thermalFixture: Bool, continuousThermal: Bool = false,
+                  resumeFault: MockHardwareFault = .none) throws {
         guard simulationAllowed else { throw ChargingTransactionError.simulationRequired }
         guard now.isFinite, now >= 0 else { throw HardwareError.invalidClock }
         self.thermalFixture = thermalFixture
+        self.continuousThermal = continuousThermal
         backend = try MockHardwareBackend(snapshot: snapshot, simulationAllowed: true, fault: fault,
-                                          handoverFault: handoverFault, correlatedChargingTelemetry: thermalFixture)
+                                          handoverFault: handoverFault, correlatedChargingTelemetry: thermalFixture,
+                                          allowChargingFault: resumeFault)
         let rt = try HelperRuntimeCoordinator(directoryURL: directoryURL, simulationAllowed: true)
         // Fixed fictional host identity and service state for this fixture.
         // Neither is authenticated or obtained from the real OS.
@@ -63,7 +69,7 @@ public final class MockChargingTransaction {
     }
     public func status() -> ChargingTransactionStatus {
         .init(phase: phase, record: record, runtime: runtime.snapshot(), policyReason: policyReason,
-              thermalInhibitRequired: thermalInhibitRequired)
+              thermalInhibitRequired: thermalInhibitRequired, coolingSince: coolingSince)
     }
     internal func lockForReview(now: TimeInterval) {
         phase = .reviewRequired
@@ -82,9 +88,31 @@ public final class MockChargingTransaction {
         try startInternal(settings: settings, thermalSample: thermalSample, now: now, thermalPath: true)
     }
 
+    // Explicit renewal of fictional observations, not a lease extension.
+    internal func refreshCoolingFixture(now: TimeInterval) throws {
+        guard continuousThermal, phase == .ready || phase == .verified else {
+            throw ChargingTransactionError.invalidTransition
+        }
+        do {
+            try runtime.tick(now: now)
+            guard !runtime.snapshot().reviewRequired, runtime.snapshot().ownership.status == .owned else {
+                throw RuntimeError.reviewRequired
+            }
+            try runtime.observeConsole(uid: 501, acquiredAt: now, now: now)
+            try runtime.observeService(.init(acquiredAt: now, registration: .enabled,
+                installed: .init(build: 1), stopped: false, macOSMajor: 15), now: now)
+            guard !runtime.snapshot().reviewRequired, runtime.snapshot().ownership.status == .owned else {
+                throw RuntimeError.reviewRequired
+            }
+        } catch { lockForReview(now: now); throw error }
+    }
+
     private func startInternal(settings: PolicySettings, thermalSample: ThermalSample?, now: TimeInterval,
                                thermalPath: Bool) throws -> ChargingTransactionStatus {
-        guard phase == .ready else { throw ChargingTransactionError.invalidTransition }
+        guard phase == .ready || (continuousThermal && thermalPath && phase == .verified &&
+              record?.operation == .inhibitCharging && thermalInhibitRequired) else {
+            throw ChargingTransactionError.invalidTransition
+        }
         guard thermalPath == thermalFixture, settings.aboveLimitMode == .maintain,
               settings.thermal.enabled == thermalPath,
               (!thermalPath || settings.enabled),
@@ -98,6 +126,7 @@ public final class MockChargingTransaction {
             let proposed = try runtime.evaluate(.sample, sample: sample, session: owner, now: now)
             policyReason = proposed.decision.trace.policyReason
             thermalInhibitRequired = proposed.decision.inhibitCharging
+            coolingSince = proposed.decision.nextMemory.sleep.policyMemory.thermal.coolingSince
             guard let prepared = proposed.prepared else {
                 phase = .noOperation
                 return status()

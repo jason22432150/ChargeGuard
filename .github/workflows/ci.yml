@@ -341,3 +341,5 @@ jobs:
         run: swift test --skip-build --filter 'MockThermalChargingTests|MockChargingTransactionTests|ThermalSamplingTests|ThermalPolicyTests|MockSystemHandoverTests'
       - name: P05 sampled discharge thermal protection regression
         run: swift test --skip-build --filter 'MockThermalDischargeTests|MockDischargeCycleTests|ThermalSamplingTests|SafetyCoordinatorTests|MockThermalChargingTests'
+      - name: P05 mock cooldown and charging recovery regression
+        run: swift test --skip-build --filter 'MockCooldownCycleTests|MockThermalChargingTests|MockThermalDischargeTests|ThermalPolicyTests|ThermalSamplingTests|HelperRuntimeTests'
