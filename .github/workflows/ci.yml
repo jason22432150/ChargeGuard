@@ -311,3 +311,29 @@ jobs:
           if "$cli" --thermal-diagnose --mock holding; then exit 1; fi
           if "$cli" --hardware --thermal-diagnose; then exit 1; fi
           swift test --skip-build --filter 'ThermalEvidenceTests|ThermalPolicyTests|SMCDiagnosticTests'
+      - name: P05 bounded thermal sampling regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --thermal-sample > "$RUNNER_TEMP/cg-thermal-sample.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-thermal-sample.json").read_text())
+          assert r["schemaVersion"] == 1 and r["mode"] == "registryDiagnostic"
+          assert r["generation"] == 0 and r["state"] in ("fresh", "unavailable")
+          assert not r["physicalPolicyAvailable"] and not r["executionAuthorized"]
+          if "evidence" in r:
+              e = r["evidence"]
+              assert e["source"] == "registryCandidate"
+              assert not e["usableForPhysicalPolicy"] and not e["physicallyVerified"]
+          if r["state"] == "fresh":
+              assert r["evidence"]["status"] == "diagnosticOnly"
+              assert r["windowStartedAt"] >= 0
+          else:
+              assert "windowStartedAt" not in r
+          PY
+          if "$cli" --thermal-sample --mock; then exit 1; fi
+          if "$cli" --watch --thermal-sample; then exit 1; fi
+          swift test --skip-build --filter 'ThermalSamplingTests|ThermalEvidenceTests|ThermalPolicyTests'

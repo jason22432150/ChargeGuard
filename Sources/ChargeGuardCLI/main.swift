@@ -17,6 +17,7 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("       chargeguard-cli --thermal-sample")
     print("       chargeguard-cli --thermal-diagnose [--mock]")
     print("       chargeguard-cli --hardware-acceptance")
     print("       chargeguard-cli --intel-diagnose")
@@ -26,6 +27,18 @@ if args == ["--help"] {
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Single bounded observation window; no background polling or control.
+if args.first == "--thermal-sample" {
+    guard args == ["--thermal-sample"] else { fail("Usage: --thermal-sample") }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    do {
+        let sampler = try RegistryThermalSampler()
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(sampler.poll()) + Data("\n".utf8))
+        exit(0)
+    } catch { fail("Unable to output thermal sample.", code: 1) }
 }
 // Exclusive thermal provenance inventory. Mock never reads real sensors.
 if args.first == "--thermal-diagnose" {
