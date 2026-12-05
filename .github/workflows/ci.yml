@@ -553,3 +553,21 @@ jobs:
           assert r["structureValidated"] is True and r["qualification"] == "pendingOperatorReview"
           assert not any(r[k] for k in ("sourceCommitIndependentlyVerified", "physicalMachineVerified", "guiAcceptancePerformed", "physicalPolicyAvailable", "executionAuthorized"))
           PY
+      - name: P07 bounded read-only CLI performance smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/tests -p 'test_monitor_performance.py'
+          python3 -B scripts/measure-monitor-performance.py --expected-commit "$GITHUB_SHA" --duration 5 --interval 1 > "$RUNNER_TEMP/cg-performance.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-performance.json").read_text())
+          assert r["revision"] == "CG-P07-005-v1"
+          assert r["sourceCommit"] == os.environ["GITHUB_SHA"]
+          assert r["childExitedNormally"] is True and r["completionReason"] == "durationReached"
+          assert r["elapsedMonotonicSeconds"] >= 5 and r["peakResidentBytes"] > 0
+          assert r["acquisitionWindowsObserved"] >= 1
+          assert r["qualification"] == "pendingOperatorReview"
+          assert not any(r[k] for k in ("guiMeasured", "energyMeasured", "physicalMachineVerified", "executionAuthorized"))
+          PY
