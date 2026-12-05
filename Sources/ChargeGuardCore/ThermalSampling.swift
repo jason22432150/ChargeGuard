@@ -8,7 +8,7 @@ public enum ThermalSamplingState: String, Encodable, Sendable {
 }
 public enum ThermalSamplingReason: String, Encodable, Sendable {
     case startup, requested, observed, invalidEvidence, outsideRequestWindow
-    case requestTimeout, expired, sleep, wake, invalidClock
+    case requestTimeout, expired, sleep, wake, invalidClock, sourceInterrupted
 }
 public enum ThermalSamplingError: Error, Equatable, Sendable {
     case simulationRequired, wrongMode, invalidTicket, clockFault
@@ -146,6 +146,15 @@ public final class ThermalSamplingSession {
         try advanceClock(now)
         guard mode == .simulation, state == .fresh else { return nil }
         return evidence?.simulationSample(now: now, simulationAllowed: true)
+    }
+
+    // A caller-observed interruption (including an unqualified indication
+    // of changed temperature) invalidates evidence, not a new measurement.
+    // Preserve rate limiting and the sleep state; cancel any pending ticket.
+    public func invalidateObservation(now: TimeInterval) throws -> ThermalSamplingReport {
+        try advanceClock(now)
+        if state != .sleeping { invalidate(.unavailable, .sourceInterrupted) }
+        return report()
     }
 
     private func newEpoch(_ state: ThermalSamplingState, _ reason: ThermalSamplingReason) throws {

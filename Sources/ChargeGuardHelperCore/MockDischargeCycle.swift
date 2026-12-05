@@ -60,7 +60,7 @@ public final class MockDischargeCycle {
         .init(phase: phase, record: record, policyReason: policyReason,
               snapshot: snapshot, runtime: runtime.snapshot())
     }
-    private func lockForReview(_ now: TimeInterval) {
+    internal func lockForReview(_ now: TimeInterval) {
         phase = .reviewRequired
         try? runtime.serviceUnavailable(now: now)
     }
@@ -101,25 +101,49 @@ public final class MockDischargeCycle {
     }
     @discardableResult
     public func start(temperatureCelsius: Double? = nil, now: TimeInterval) throws -> DischargeCycleStatus {
+        try startSampled(temperature: temperatureCelsius.map { .init(celsius: $0, acquiredAt: now) }, now: now)
+    }
+    internal func startSampled(temperature: ThermalSample?, now: TimeInterval) throws -> DischargeCycleStatus {
         guard phase == .ready else { throw DischargeCycleError.invalidTransition }
         do {
             try runtime.tick(now: now)
             guard !runtime.snapshot().reviewRequired else { throw RuntimeError.reviewRequired }
-            temperature = temperatureCelsius.map { .init(celsius: $0, acquiredAt: now) }
+            self.temperature = temperature
             return try dispatch(backend.readback(now: now), now: now, continuing: false)
         } catch { lockForReview(now); throw error }
     }
     @discardableResult
     public func advance(chargePercent: Double, temperatureCelsius: Double? = nil,
                         now: TimeInterval) throws -> DischargeCycleStatus {
+        try advanceSampled(chargePercent: chargePercent, temperature: temperatureCelsius.map { .init(celsius: $0, acquiredAt: now) }, now: now)
+    }
+    internal func advanceSampled(chargePercent: Double, temperature: ThermalSample?, now: TimeInterval) throws -> DischargeCycleStatus {
         guard phase == .discharging else { throw DischargeCycleError.invalidTransition }
         do {
             try runtime.tick(now: now)
             guard !runtime.snapshot().reviewRequired else { throw RuntimeError.reviewRequired }
             try backend.advanceDischargeFixture(chargePercent: chargePercent, now: now)
-            temperature = temperatureCelsius.map { .init(celsius: $0, acquiredAt: now) }
+            self.temperature = temperature
             return try dispatch(backend.readback(now: now), now: now, continuing: true)
         } catch { lockForReview(now); throw error }
+    }
+    internal func verifySampled(temperature: ThermalSample?, now: TimeInterval) throws -> DischargeCycleStatus {
+        guard phase == .awaitingReadback, let record else { throw DischargeCycleError.invalidTransition }
+        self.temperature = temperature
+        // An outstanding force/allow command is not proof of safety if its
+        // temperature evidence has become unavailable or hot. No replacement
+        // command may overwrite the uncertain journal checkpoint.
+        if record.operation == .forceDischarge || record.operation == .allowCharging {
+            guard let temperature, temperature.celsius.isFinite,
+                  temperature.celsius < Double(settings.thermal.maximumCelsius),
+                  temperature.acquiredAt <= now, now - temperature.acquiredAt <= ThermalPolicy.maxSampleAge else {
+                lockForReview(now)
+                throw DischargeCycleError.readbackMismatch
+            }
+        }
+        // Restore passes the current evidence to SafetyCoordinator, which
+        // rejects a newly stricter constraint on an unconstrained attempt.
+        return try verify(now: now)
     }
     @discardableResult
     public func verify(now: TimeInterval) throws -> DischargeCycleStatus {
