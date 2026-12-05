@@ -1,0 +1,19 @@
+# CG-P07-008 — 實體控制能力缺口與安全門檻
+前置 CI #69 (47527106107) success. 432 XCTest methods unchanged; eight Python tests added.
+## Current evidence and decision
+P04-001 documented research references, P04-002–010 established architecture candidates and mock contracts, not native writers. Reviewed current AppleSiliconBackend, IntelBackend and HardwareAcceptance: both architecture-specific execute methods reject controlUnavailable; SMC registry discovery is not key access; no firmware version/native limit readback; all nine blockers remain. Existing mock policy, journaling and recovery do not establish actual firmware semantics or peer authentication.
+| Research route | Evidence currently present | Missing |
+|---|---|---|
+| Apple Silicon macOS 26.4+ | OS-version research classification; P04-001 documented native system UI limit | Public or independently reviewed supported programmatic interface, exact model/build/firmware and readback |
+| Apple Silicon older OS | Legacy research classification | Verified native implementation and recovery, no assumption of legacy key compatibility |
+| Intel T2 | Bounded model catalog (expected, not physical chip proof) | Actual chip/firmware verification, supported control semantics |
+| Intel non-T2 | Bounded selected model catalog | Per-model evidence, no blanket Intel compatibility |
+| Desktop, VM, absent/unknown battery or conflicting evidence | Read-only fallback | Not eligible for physical battery qualification |
+No new external source review or actual Mac performed in this task; P04 research remains historical and must be reconfirmed for the exact tested build. A model match or OS major does not grant capability.
+## Offline tool
+```bash
+python3 -B scripts/review-control-eligibility.py --expected-commit REVIEWED_FULL_SHA --evidence "$HOME/ChargeGuard-readonly-evidence.json"
+```
+Replace SHA and evidence path with reviewed P07-001 report. Validates schema, commit label, false authority flags, nine blockers and basic candidate consistency; rejects malformed/contradictory input. Returns nine blocked control capabilities and nine unsatisfied gates with required evidence types. Does not re-run hardware discovery, read keys, mutate settings, authorize or sign. Report digest identifies input bytes only, not authenticity, freshness, full catalog revalidation or physical host identity. The reported candidate is not a verified model/firmware match. No input, approval flag, mock result or report can promote eligibility. Source and date are report claims. CI tests fixtures and runner's existing P07-001 evidence. No raw SOC or private identifiers in output; model/OS/build retained.
+## Next native-control work (separate phase, not authorized here)
+First establish exact approved platform and independent evidence of supported interface and restore semantics; independently review license/security and define bounded operation with fail-closed conditions. Build only after design review, retain original state and crash recovery, protect one writer and signed peers, detect competing controllers and refuse conflicts. Validate one capability at a time on an approved physical device with operator consent, verified independent readback and restoration. Native upper-limit control is not equivalent to force discharge, supply restoration, charge inhibition, thermal policy or LED control. Do not disable SIP, FileVault, Gatekeeper, forge entitlements, inject into powerd, restart system daemons, probe undocumented raw writes or deliberately heat/deep-discharge a battery. Missing temperature evidence cannot authorize thermal control. Separate physical and release gates. All nine gates remain open; no native writer, real permission mutation or production helper installation. P07-009 next: safe removal and recovery of development preview.

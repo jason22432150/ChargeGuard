@@ -591,3 +591,19 @@ jobs:
           PY
       - name: P07 explicit system integration status regression
         run: swift test --skip-build --filter 'SystemIntegrationStatusTests|InterfaceLanguageTests|NotificationCoordinatorTests'
+      - name: P07 physical control eligibility review (offline only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/tests -p 'test_control_eligibility.py'
+          python3 -B scripts/review-control-eligibility.py --expected-commit "$GITHUB_SHA" --evidence "$RUNNER_TEMP/cg-readonly-evidence.json" > "$RUNNER_TEMP/cg-control-review.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-control-review.json").read_text())
+          assert r["revision"] == "CG-P07-008-v1" and r["sourceCommit"] == os.environ["GITHUB_SHA"]
+          assert r["gateCounts"] == {"satisfied":0,"required":9}
+          assert len(r["capabilities"]) == 9 and all(c["status"] == "blocked" and c["executionAuthorized"] is False for c in r["capabilities"])
+          assert all(g["satisfied"] is False for g in r["gates"])
+          assert not any(r[k] for k in ("sourceAuthenticityVerified","physicalMachineVerified","nativeControlImplemented","executionAuthorized","releaseAuthorized"))
+          PY
