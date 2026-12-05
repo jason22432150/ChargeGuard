@@ -251,3 +251,33 @@ jobs:
         run: swift test --skip-build --filter 'MockDischargeCycleTests|MockChargingTransactionTests|HardwareBackendTests|SafetyCoordinatorTests'
       - name: P04 mock system handover regression
         run: swift test --skip-build --filter 'MockSystemHandoverTests|MockDischargeCycleTests|MockChargingTransactionTests|OperationJournalTests|ControlSessionTests'
+      - name: P04 integrated read-only acceptance gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --hardware-acceptance > "$RUNNER_TEMP/cg-acceptance.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-acceptance.json").read_text())
+          assert r["schemaVersion"] == 1 and r["revision"] == "CG-P04-010-v1"
+          for key in ("nativeControlImplemented", "physicalMachineVerified", "executionAuthorized"):
+              assert r[key] is False
+          assert len(r["blockers"]) == len(set(r["blockers"])) == 9
+          assert r["diagnostic"]["snapshot"]["source"] == "ioPowerSources"
+          assert r["diagnostic"]["snapshot"]["sampledAt"] == r["compatibility"]["sampledAt"]
+          assert not r["compatibility"]["executionAuthorized"]
+          assert all(not c["controlAuthorized"] and not c["physicallyVerified"] for c in r["compatibility"]["capabilities"])
+          assert not ("appleSilicon" in r and "intel" in r)
+          if r["profile"] == "readOnlyFallback":
+              assert "smc" not in r
+          if not r["identityConsistent"]:
+              assert r["profile"] == "readOnlyFallback"
+              assert not any(k in r for k in ("appleSilicon", "intel", "smc"))
+          if "smc" in r:
+              assert r["smc"]["source"] == "registryDiscovery" and not r["smc"]["nativeKeyReadAvailable"]
+          PY
+          if "$cli" --hardware-acceptance --mock; then exit 1; fi
+          if "$cli" --hardware --hardware-acceptance; then exit 1; fi
+          swift test --skip-build --filter 'HardwareAcceptanceTests|MockSystemHandoverTests|MockDischargeCycleTests|MockChargingTransactionTests'

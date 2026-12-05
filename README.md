@@ -154,7 +154,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P01 | 原生專案骨架、唯讀監測、模擬後端、單元測試與 CI | 軟體基礎 CI #4 通過；實機待驗 |
 | CG-P02 | 純策略引擎與安全狀態機 | 純策略與情境驗收 CI #15 通過；實機待驗 |
 | CG-P03 | Helper、IPC、權限及生命週期 | 模擬基礎 CI #26 通過；正式 Helper 待驗 |
-| CG-P04 | Intel / Apple Silicon 硬體控制可行性與實機驗證 | 進行中：唯讀能力及技術研究，禁止真實寫入 |
+| CG-P04 | Intel / Apple Silicon 硬體控制可行性與實機驗證 | 軟體基礎 P04-001～009 CI #37 通過；P04-010 已提交待 CI，實機控制未驗收 |
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 待開始 |
 | CG-P06 | 選單列、設定、在地化 | 待開始 |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 待開始 |
@@ -202,3 +202,6 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P04-008 模擬放電與供電復原](docs/CG-P04-008-discharge-cycle.md)：scripted SOC、journal/ACK/readback、熱及低電量限制；沒有實體放電。
 
 - [CG-P04-009 模擬系統管理交還](docs/CG-P04-009-system-handover.md)：獨立 restoreSystem 持久化交易、明確 systemManaged 讀回、終止所有權；仍不開放真實控制。
+
+- `swift run chargeguard-cli --hardware-acceptance`：統一唯讀實機調查；僅收集診斷及未滿足的控制門檻，不是授權或實機通過證明。
+- [CG-P04-010 階段驗收與實機採樣](docs/CG-P04-010-acceptance.md)
