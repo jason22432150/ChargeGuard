@@ -198,3 +198,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P04-006 Intel Backend](docs/CG-P04-006-intel-backend.md)
 
 - [CG-P04-007 模擬充電交易](docs/CG-P04-007-charging-transaction.md)：串接策略、持久化、具體 mock backend 與雙重讀回；不啟用實體控制。
+
+- [CG-P04-008 模擬放電與供電復原](docs/CG-P04-008-discharge-cycle.md)：scripted SOC、journal/ACK/readback、熱及低電量限制；沒有實體放電。

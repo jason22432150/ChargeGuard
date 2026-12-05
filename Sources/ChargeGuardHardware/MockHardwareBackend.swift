@@ -13,7 +13,8 @@ public final class MockHardwareBackend: BatteryBackend {
     public let kind: HardwareBackendKind = .mock
     public static let maximumRequests = 256
     private let id = UUID()
-    private let initial: BatterySnapshot
+    private var initial: BatterySnapshot
+    private let evolvingDischarge: Bool
     private let simulationAllowed: Bool
     private let fault: MockHardwareFault
     private var lastNow: TimeInterval?
@@ -25,11 +26,13 @@ public final class MockHardwareBackend: BatteryBackend {
     private var reviewRequired = false
     private var pending: (request: HardwareRequest, acknowledgement: HardwareAcknowledgement)?
 
-    public init(snapshot: BatterySnapshot, simulationAllowed: Bool = false, fault: MockHardwareFault = .none) throws {
+    public init(snapshot: BatterySnapshot, simulationAllowed: Bool = false, fault: MockHardwareFault = .none,
+                evolvingDischarge: Bool = false) throws {
         guard snapshot.source == .mock else { throw HardwareError.invalidState }
         initial = snapshot
         self.simulationAllowed = simulationAllowed
         self.fault = fault
+        self.evolvingDischarge = evolvingDischarge
     }
 
     private func clock(_ now: TimeInterval) throws {
@@ -105,6 +108,24 @@ public final class MockHardwareBackend: BatteryBackend {
         return ack
     }
 
+    // Explicit fixture input only. No automatic drain or battery writes.
+    // A pending or unverified force command cannot advance the fixture.
+    public func advanceDischargeFixture(chargePercent: Double, now: TimeInterval) throws {
+        let previous = lastNow
+        try clock(now)
+        guard simulationAllowed, evolvingDischarge else { throw HardwareError.simulationRequired }
+        guard !reviewRequired, pending == nil else { throw HardwareError.reviewRequired }
+        guard supply == .forcedBattery, let soc = initial.chargePercent,
+              chargePercent.isFinite, chargePercent >= 0, chargePercent <= soc,
+              previous.map({ now > $0 }) ?? false else {
+            reviewRequired = true
+            throw HardwareError.invalidState
+        }
+        initial = .init(sampledAt: Date(timeIntervalSince1970: now), source: .mock,
+                        presence: .present, powerSource: .battery, chargePercent: chargePercent,
+                        isCharging: false, adapterConnection: .connected)
+    }
+
     public func readback(now: TimeInterval) throws -> HardwareReadback {
         try clock(now)
         // Distinguish a preflight observation failure from loss of post-apply
@@ -116,7 +137,17 @@ public final class MockHardwareBackend: BatteryBackend {
         }
         // The fixture reports the original telemetry separately from its
         // simulated control flags; it never fabricates a physical transition.
-        let observed = HardwareReadback(backendID: id, kind: kind, acquiredAt: now, snapshot: initial,
+        // Opt-in discharge fixture synthesizes correlated telemetry from its
+        // control state; this is NOT an independent physical sensor.
+        let telemetry: BatterySnapshot
+        if evolvingDischarge, applied != nil {
+            telemetry = .init(sampledAt: Date(timeIntervalSince1970: now), source: .mock,
+                presence: initial.presence, powerSource: supply == .forcedBattery ? .battery : .adapter,
+                chargePercent: initial.chargePercent,
+                isCharging: supply == .systemManaged && permission == .allowed && (initial.chargePercent ?? 100) < 100,
+                adapterConnection: initial.adapterConnection)
+        } else { telemetry = initial }
+        let observed = HardwareReadback(backendID: id, kind: kind, acquiredAt: now, snapshot: telemetry,
                      chargingPermission: permission, supplyMode: supply,
                      appliedRequestID: applied, revision: revision)
         if let pending, now > pending.acknowledgement.acknowledgedAt {
