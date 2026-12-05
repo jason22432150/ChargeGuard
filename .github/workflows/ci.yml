@@ -512,3 +512,14 @@ jobs:
           assert r["inventory"]["battery"]["source"] == "ioPowerSources"
           assert len(r["inventory"]["physicalControlBlockers"]) == 9
           PY
+      - name: P07 pinned development packaging and integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/tests -p 'test_dev_package.py'
+          package="$(python3 -B scripts/package-dev-app.py --expected-commit "$GITHUB_SHA")"
+          python3 -B scripts/package-dev-app.py --expected-commit "$GITHUB_SHA" --verify "$package"
+          test -f "$package/ChargeGuard.app/Contents/MacOS/chargeguard-app"
+          test -f "$package/manifest.json"
+          # No publication or GUI launch. Negative verification against wrong commit.
+          if python3 -B scripts/package-dev-app.py --expected-commit 0000000000000000000000000000000000000000 --verify "$package"; then exit 1; fi
