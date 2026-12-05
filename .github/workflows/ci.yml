@@ -494,3 +494,21 @@ jobs:
           PY
       - name: P06 integrated read-only app acceptance
         run: swift test --skip-build --filter 'P06IntegrationTests|BatteryPresentationModelTests|MenuBarPresentationTests|BatteryDetailPresentationTests|AppearancePreferencesTests|PolicyPreviewPreferencesTests|NotificationPreviewPreferencesTests|MagSafePreferenceTests|InterfaceLanguageTests'
+      - name: P07 read-only evidence collector regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/tests -p 'test_readonly_evidence.py'
+          python3 -B scripts/collect-readonly-evidence.py --expected-commit "$GITHUB_SHA" > "$RUNNER_TEMP/cg-readonly-evidence.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-readonly-evidence.json").read_text())
+          assert r["sourceCommit"] == os.environ["GITHUB_SHA"]
+          assert r["revision"] == "CG-P07-001-v1"
+          assert r["freshScratchBuildCompleted"] is True and r["sourceChecksPassed"] is True
+          assert r["qualification"] == "pendingOperatorReview"
+          assert not any(r[k] for k in ("guiAcceptancePerformed", "physicalMachineVerified", "executionAuthorized", "nativeControlImplemented", "notificationDeliveryAvailable", "nativeLEDControlAvailable", "helperInstallationAvailable"))
+          assert r["inventory"]["battery"]["source"] == "ioPowerSources"
+          assert len(r["inventory"]["physicalControlBlockers"]) == 9
+          PY

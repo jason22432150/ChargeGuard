@@ -1,0 +1,20 @@
+# CG-P07-001 — 唯讀實機驗收工具與矩陣
+前置 CI #60 (47506872388) success, 428 XCTest methods; P06 10/10 software acceptance. This task adds eight Python unittest methods, not new XCTest methods.
+## Operator-run protocol
+Only after the collector commit passes CI, use a clean checkout of that exact reviewed commit on an operator-owned Mac, with Git, Python 3, Swift/Xcode CLI toolchain already installed. No sudo, login item, helper registration, charging changes, notification request, SMC writes or sleep command. Do not run on a production-sensitive host without permission. From repo root, substitute the complete reviewed commit SHA (not a branch name):
+```bash
+python3 -B scripts/collect-readonly-evidence.py --expected-commit <reviewed-40-character-SHA>
+```
+The command checks macOS/nonroot, matching HEAD and clean working tree (including nonignored untracked files), builds CLI in a unique temporary scratch directory, runs one existing hardware acceptance inventory, validates exact authorization flags/blockers/source and projects allowlisted fields, checks source again, cleans scratch and prints JSON to stdout. -B prevents Python bytecode cache files; it does not change system settings. It is local only; no automatic upload. To save evidence redirect to a file outside the checkout, e.g. "$HOME/ChargeGuard-readonly-evidence.json" only if it is a new path you intend to create; normal shell redirection overwrites existing files. Review before sharing. Contains model identifier, OS/build, CPU architecture, Swift version, timestamp, commit and battery state; no serial, username, raw IORegistry, hostname or filesystem paths intended in JSON. Command errors go to stderr; do not share raw logs without review.
+## Evidence interpretation
+Schema 1 revision CG-P07-001-v1. Fresh scratch build / before-after source check are local observations, not signed build provenance; ignored files, local toolchain, environment, concurrent edits and malicious checkout are not authenticated. Collector uses trusted fixed commands and timeouts (build 300s, inventory 30s); subprocess output limit checked after completion, not streaming resource containment. A normal Swift build can use local caches/toolchain; no reproducibility guarantee. No explicit network operation or third-party Swift package dependency. Read-only collection success means evidence gathered, never qualification. batteryObserved / noInternalBattery / incomplete / identityChanged are observation classifications, not pass/fail. Missing or unknown model can be fallback. IOPS is not independent physical readback. Contradictory power flags withheld. All authorization/delivery/LED/helper/physical flags false, nine blockers retained. qualification always pendingOperatorReview, even CI. No signature, no proof actual Mac vs VM.
+## Qualification matrix (all pending manual review)
+| Test class | Read-only evidence | Later manual gate |
+|---|---|---|
+| Native Apple Silicon notebook | ARM process/hardware, model/OS/build, present/unknown battery | GUI, compare OS SOC, sleep/wake |
+| Intel notebook (T2 / non-T2 where available) | x86_64 native, model/OS/build, presence | Same, independently per model/firmware |
+| Apple Silicon translated process | Translation flag, ARM hardware + x86_64 process | Separate observation; not native control qualification |
+| Desktop without battery | absent or unknown, no stale SOC | GUI no-battery handling |
+| macOS VM | model/architecture and observed presence; never infer physical device | GUI and no real hardware claim |
+| macOS 13 / 15 / 26 / 27 | exact installed build, available toolchain | Each actual version requires testing; minimum target is not qualified OS range |
+No real machine runs performed in this task. Operator records machine class independently, expected vs observed fields, date, exact commit, result pending/pass/fail/not applicable per manual scenario and redacted evidence. CI performs fixture parser tests and a local runner smoke collection (not physical acceptance). GUI, packaging, performance and actual notifications remain later P07 steps. P07-002 next: build/package integrity.
