@@ -155,7 +155,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P02 | 純策略引擎與安全狀態機 | 純策略與情境驗收 CI #15 通過；實機待驗 |
 | CG-P03 | Helper、IPC、權限及生命週期 | 模擬基礎 CI #26 通過；正式 Helper 待驗 |
 | CG-P04 | Intel / Apple Silicon 硬體控制可行性與實機驗證 | 軟體基礎 P04-001～010 CI #38 通過；實機控制未驗收 |
-| CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 進行中：溫度證據隔離，唯讀與模擬 |
+| CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | P05-001～009 CI #48 通過；P05-010 整合待 CI；實體控制未驗收 |
 | CG-P06 | 選單列、設定、在地化 | 待開始 |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 待開始 |
 
@@ -232,3 +232,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - `swift run chargeguard-cli --magsafe-diagnose`：有限機型接頭目錄及唯讀能力；不偵測實際線材或 LED。
 - `swift run chargeguard-cli --magsafe-preview --mock`：BAT-067/068 綠燈偏好模擬，無寫入。
 - [CG-P05-009 MagSafe 相容性與 LED](docs/CG-P05-009-magsafe.md)
+
+- [CG-P05-010 階段驗收與 P06 UI 交接](docs/CG-P05-010-acceptance.md)

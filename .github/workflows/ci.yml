@@ -414,3 +414,5 @@ jobs:
           if "$cli" --magsafe-diagnose --mock; then exit 1; fi
           if "$cli" --magsafe-preview; then exit 1; fi
           swift test --skip-build --filter 'MagSafeTests|HardwareAcceptanceTests|MockSleepChargingCycleTests'
+      - name: P05 integrated safety and read-only presentation acceptance
+        run: swift test --skip-build --filter 'P05IntegrationTests|ThermalEvidenceTests|ThermalSamplingTests|MockThermalChargingTests|MockThermalDischargeTests|MockCooldownCycleTests|NotificationCoordinatorTests|MonitorThermalCoordinatorTests|MockSleepChargingCycleTests|MagSafeTests'
