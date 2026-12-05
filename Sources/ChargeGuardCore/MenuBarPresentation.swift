@@ -1,9 +1,9 @@
 import Foundation
 
-public enum MenuBarMode: String, CaseIterable, Hashable, Sendable {
+public enum MenuBarMode: String, CaseIterable, Hashable, Codable, Sendable {
     case fixed, dynamic, percentage, remainingTime
 }
-public struct MenuBarPreferences: Equatable, Sendable {
+public struct MenuBarPreferences: Equatable, Codable, Sendable {
     public var mode: MenuBarMode
     public var colored: Bool
     public var powerIndicator: Bool

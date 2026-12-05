@@ -470,3 +470,5 @@ jobs:
         run: swift test --skip-build --filter 'MenuBarPresentationTests|BatteryPresentationModelTests|P05IntegrationTests'
       - name: P06 battery detail provenance and panel regression
         run: swift test --skip-build --filter 'BatteryDetailPresentationTests|BatteryDetailsTests|BatteryPresentationModelTests|MenuBarPresentationTests|P05IntegrationTests'
+      - name: P06 appearance preference persistence and visibility regression
+        run: swift test --skip-build --filter 'AppearancePreferencesTests|MenuBarPresentationTests|BatteryPresentationModelTests'

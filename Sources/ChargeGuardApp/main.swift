@@ -29,7 +29,7 @@ func selfCheck() -> Int32 {
 
 struct ShellPanel: View {
     @ObservedObject var model: BatteryPresentationModel
-    @ObservedObject var appearance: MenuBarAppearance
+    let openPreferences: () -> Void
     let quit: () -> Void
 
     private var statusText: String {
@@ -102,17 +102,8 @@ struct ShellPanel: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
-            Picker("選單列圖示", selection: $appearance.preferences.mode) {
-                Text("固定圖示").tag(MenuBarMode.fixed)
-                Text("動態電池").tag(MenuBarMode.dynamic)
-                Text("電池與百分比").tag(MenuBarMode.percentage)
-                Text("電池與剩餘時間").tag(MenuBarMode.remainingTime)
-            }
-            Toggle("彩色狀態", isOn: $appearance.preferences.colored)
-            Toggle("充電／外部電源指示", isOn: $appearance.preferences.powerIndicator)
-            Text("顯示設定僅保留至本次 App 結束。剩餘時間為系統觀測估計值。")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Button("偏好設定…", action: openPreferences)
+                .keyboardShortcut(",", modifiers: .command)
             Divider()
             HStack {
                 Spacer()
@@ -133,13 +124,18 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     private let model = BatteryPresentationModel()
     private let appearance = MenuBarAppearance()
     private var iconSubscription: AnyCancellable?
+    private var preferencesWindow: NSWindow?
+    private var visibilitySubscription: AnyCancellable?
+    private var menuReady = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item = status
         let panel = NSPopover()
         panel.behavior = .transient
-        panel.contentViewController = NSHostingController(rootView: ShellPanel(model: model, appearance: appearance, quit: {
+        panel.contentViewController = NSHostingController(rootView: ShellPanel(model: model, openPreferences: { [weak self] in
+            self?.showPreferences()
+        }, quit: {
             NSApplication.shared.terminate(nil)
         }))
         popover = panel
@@ -149,13 +145,85 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             return
         }
         button.imagePosition = .imageLeft
-        iconSubscription = model.$presentation.combineLatest(appearance.$preferences)
+        iconSubscription = model.$presentation.combineLatest(appearance.$saved)
             .sink { [weak self] value, preferences in
-                self?.renderIcon(MenuBarPresentation.describe(value, preferences: preferences))
+                self?.renderIcon(MenuBarPresentation.describe(value, preferences: preferences.menuBar))
             }
         button.target = self
         button.action = #selector(togglePanel(_:))
+        installMainMenu()
+        visibilitySubscription = appearance.$saved.sink { [weak self] value in
+            self?.applyVisibility(value.hideMenuBar)
+        }
         _ = model.start()
+    }
+
+    private func installMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu(title: "ChargeGuard")
+        let settings = NSMenuItem(title: "偏好設定…", action: #selector(openPreferencesAction(_:)), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
+        let quit = NSMenuItem(title: "結束 ChargeGuard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApplication.shared
+        appMenu.addItem(quit)
+        appItem.submenu = appMenu
+        NSApplication.shared.mainMenu = main
+        menuReady = NSApplication.shared.mainMenu === main
+    }
+
+    private func ensurePreferencesWindow() -> NSWindow {
+        if let preferencesWindow { return preferencesWindow }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 420),
+                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = "ChargeGuard 偏好設定"
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: AppearancePreferencesPanel(appearance: appearance, quit: {
+            NSApplication.shared.terminate(nil)
+        }))
+        window.center()
+        preferencesWindow = window
+        return window
+    }
+
+    private func applyVisibility(_ requested: Bool) {
+        guard let item else { return }
+        // Restore the status item BEFORE removing the alternative entry.
+        if !requested {
+            item.isVisible = true
+            appearance.recordVisibility(false)
+            _ = NSApplication.shared.setActivationPolicy(.accessory)
+            return
+        }
+        let window = ensurePreferencesWindow()
+        let regular = NSApplication.shared.setActivationPolicy(.regular)
+            && NSApplication.shared.activationPolicy() == .regular
+        let hide = AppearanceVisibility.shouldHide(requested: requested,
+            windowReady: window.contentViewController != nil, regularActivation: regular, menuReady: menuReady)
+        if hide {
+            // Present a reachable window before hiding the status item.
+            popover?.close()
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+        item.isVisible = !hide
+        appearance.recordVisibility(hide)
+    }
+
+    private func showPreferences() {
+        popover?.close()
+        let window = ensurePreferencesWindow()
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+    @objc private func openPreferencesAction(_ sender: Any?) { showPreferences() }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPreferences()
+        return false
     }
 
     private func renderIcon(_ descriptor: MenuBarDescriptor) {
@@ -191,6 +259,10 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        visibilitySubscription?.cancel()
+        visibilitySubscription = nil
+        preferencesWindow?.close()
+        preferencesWindow = nil
         iconSubscription?.cancel()
         iconSubscription = nil
         model.stop()

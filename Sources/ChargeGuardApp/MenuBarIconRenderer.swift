@@ -4,7 +4,46 @@ import Combine
 import ChargeGuardCore
 
 final class MenuBarAppearance: ObservableObject {
-    @Published var preferences = MenuBarPreferences()
+    @Published private(set) var saved: AppearancePreferences
+    @Published var draft: AppearancePreferences
+    @Published private(set) var loadState: AppearanceLoadState
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var actuallyHidden = false
+    private let store: AppearancePreferencesStore
+
+    init(store: AppearancePreferencesStore = .init()) {
+        self.store = store
+        let result = store.load()
+        saved = result.preferences
+        draft = result.preferences
+        loadState = result.state
+    }
+    func discard() {
+        draft = saved
+        errorMessage = nil
+    }
+    func apply() {
+        do {
+            try store.save(draft)
+            saved = draft
+            loadState = .loaded
+            errorMessage = nil
+        } catch {
+            errorMessage = "無法保存設定。若資料版本不相容，請先明確還原預設值。"
+        }
+    }
+    func reset() {
+        do {
+            let defaults = try store.reset()
+            draft = defaults
+            saved = defaults
+            loadState = .loaded
+            errorMessage = nil
+        } catch {
+            errorMessage = "無法還原設定。"
+        }
+    }
+    func recordVisibility(_ hidden: Bool) { actuallyHidden = hidden }
 }
 
 enum MenuBarIconRenderer {
