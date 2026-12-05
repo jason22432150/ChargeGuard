@@ -607,3 +607,26 @@ jobs:
           assert all(g["satisfied"] is False for g in r["gates"])
           assert not any(r[k] for k in ("sourceAuthenticityVerified","physicalMachineVerified","nativeControlImplemented","executionAuthorized","releaseAuthorized"))
           PY
+      - name: P07 development recovery worksheet regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/tests -p 'test_dev_recovery.py'
+          python3 - <<'PY'
+          import os, plistlib
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "cg-recovery-fixture.plist"
+          path.write_bytes(plistlib.dumps({"ChargeGuard.general.v1": b'{"preferences":{"introductionRead":true,"language":"english"},"schemaVersion":1}', "UnrelatedKey": "not exported"}))
+          PY
+          python3 -B scripts/review-dev-recovery.py --declared-domain org.chargeguard.development --preferences-plist "$RUNNER_TEMP/cg-recovery-fixture.plist" > "$RUNNER_TEMP/cg-recovery-summary.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-recovery-summary.json").read_text())
+          assert r["revision"] == "CG-P07-009-v1" and len(r["groups"]) == 5
+          assert r["ignoredFieldCount"] == 1
+          g = next(g for g in r["groups"] if g["key"] == "ChargeGuard.general.v1")
+          assert g["state"] == "validatedV1" and g["validatedBackup"]["introductionRead"] is True
+          assert g["suggestedManualRecovery"]["introductionRead"] is False
+          assert not any(r[k] for k in ("domainAuthenticityVerified","automaticMigrationAvailable","preferencesModified","filesDeleted","systemSettingsModified","hardwareRestorationVerified","executionAuthorized","releaseAuthorized"))
+          PY
