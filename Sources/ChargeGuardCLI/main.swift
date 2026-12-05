@@ -18,6 +18,7 @@ let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
     print("       chargeguard-cli --notification-preview --mock")
+    print("       chargeguard-cli --watch --thermal [--interval 1...300] [--count 1...100000]")
     print("       chargeguard-cli --thermal-sample")
     print("       chargeguard-cli --thermal-diagnose [--mock]")
     print("       chargeguard-cli --hardware-acceptance")
@@ -145,6 +146,7 @@ if args.first == "--simulate" {
 }
 var scenario: MockBatteryReader.Scenario?
 var watch = false
+var thermalWatch = false
 var diagnose = false
 var hardware = false
 var logEvents = false
@@ -164,6 +166,9 @@ while index < args.count {
     case "--log-events":
         guard !logEvents else { fail("Duplicate --log-events") }
         logEvents = true
+    case "--thermal":
+        guard !thermalWatch else { fail("Duplicate --thermal") }
+        thermalWatch = true
     case "--watch":
         guard !watch else { fail("Duplicate --watch") }
         watch = true
@@ -186,6 +191,7 @@ while index < args.count {
         fail("Invalid arguments. Use --help.")
     }
 }
+guard !thermalWatch || (watch && scenario == nil) else { fail("--thermal requires system --watch") }
 guard watch || (interval == nil && count == nil && !logEvents) else { fail("--interval, --count and --log-events require --watch") }
 guard !(watch && diagnose) else { fail("--diagnose cannot be combined with --watch") }
 guard !hardware || (!watch && !diagnose) else { fail("--hardware cannot be combined with --watch or --diagnose") }
@@ -213,6 +219,9 @@ if !watch {
 } else {
     guard let configuration = MonitoringConfiguration(interval: interval ?? 30) else { fail("Invalid configuration") }
     let monitor = BatteryMonitor(reader: reading, configuration: configuration, observeSystem: scenario == nil)
+    let thermalCoordinator: MonitorThermalCoordinator?
+    do { thermalCoordinator = thermalWatch ? try MonitorThermalCoordinator() : nil }
+    catch { fail("Unable to initialize thermal monitor.", code: 1) }
     var done = false
     var result: Int32 = 0
     var emitted = 0
@@ -228,7 +237,8 @@ if !watch {
     monitor.start { update in
         guard !done else { return }
         do {
-            try output(update)
+            if let thermalCoordinator { try output(thermalCoordinator.consume(update)) }
+            else { try output(update) }
             if logEvents {
                 let log = try encoder.encode(MonitorLogRecord(update: update))
                 try FileHandle.standardError.write(contentsOf: log + Data("\n".utf8))

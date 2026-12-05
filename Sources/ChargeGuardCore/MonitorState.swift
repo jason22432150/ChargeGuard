@@ -45,13 +45,34 @@ public struct MonitorState: Sendable {
     }
 }
 
+// Process-local observation envelope, not a machine identity or sensor clock.
+public struct MonitorObservationStamp: Encodable, Sendable {
+    public let sessionID: UUID
+    public let generation: Int
+    public let sequence: Int
+    public let acquiredAt: TimeInterval?
+    public let emittedAt: TimeInterval
+
+    public init(sessionID: UUID, generation: Int, sequence: Int,
+                acquiredAt: TimeInterval?, emittedAt: TimeInterval) {
+        self.sessionID = sessionID
+        self.generation = generation
+        self.sequence = sequence
+        self.acquiredAt = acquiredAt
+        self.emittedAt = emittedAt
+    }
+}
+
 public struct MonitorUpdate: Encodable, Sendable {
     public let reason: MonitorReason
     public let freshness: Freshness
     public let snapshot: BatterySnapshot?
-    public init(reason: MonitorReason, freshness: Freshness, snapshot: BatterySnapshot?) {
+    public let stamp: MonitorObservationStamp?
+    public init(reason: MonitorReason, freshness: Freshness, snapshot: BatterySnapshot?,
+                stamp: MonitorObservationStamp? = nil) {
         self.reason = reason
         self.freshness = freshness
         self.snapshot = snapshot
+        self.stamp = stamp
     }
 }

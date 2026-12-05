@@ -13,6 +13,9 @@ public final class BatteryMonitor {
     private let configuration: MonitoringConfiguration
     private let observeSystem: Bool
     private var state = MonitorState()
+    private var sessionID = UUID()
+    private var generation = 0
+    private var sequence = 0
     private var reconciliation: Timer?
     private var pending: Timer?
     private var handler: ((MonitorUpdate) -> Void)?
@@ -39,6 +42,10 @@ public final class BatteryMonitor {
         precondition(Thread.isMainThread)
         guard !isRunning else { return false }
         self.handler = handler
+        sessionID = UUID()
+        generation = 0
+        sequence = 0
+        let activeSession = sessionID
         isRunning = true
         #if os(macOS)
         if observeSystem {
@@ -53,16 +60,19 @@ public final class BatteryMonitor {
             let center = NSWorkspace.shared.notificationCenter
             workspaceObservers = [
                 center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                    self?.prepareForSleep()
+                    guard let self, self.sessionID == activeSession else { return }
+                    self.prepareForSleep()
                 },
                 center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                    self?.resumeFromSleep()
+                    guard let self, self.sessionID == activeSession else { return }
+                    self.resumeFromSleep()
                 }
             ]
         }
         #endif
-        let timer = Timer(timeInterval: configuration.interval, repeats: true) { [weak self] _ in
-            self?.refresh(.reconciliation)
+        let timer = Timer(timeInterval: configuration.interval, repeats: true) { [weak self] timer in
+            guard let self, self.sessionID == activeSession, self.reconciliation === timer else { return }
+            self.refresh(.reconciliation)
         }
         timer.tolerance = min(configuration.interval * 0.1, 1)
         reconciliation = timer
@@ -74,6 +84,7 @@ public final class BatteryMonitor {
     public func stop() {
         precondition(Thread.isMainThread)
         isRunning = false
+        sessionID = UUID()
         pending?.invalidate()
         pending = nil
         reconciliation?.invalidate()
@@ -98,8 +109,9 @@ public final class BatteryMonitor {
     public func powerChanged() {
         precondition(Thread.isMainThread)
         guard isRunning, !state.sleeping, pending == nil else { return }
-        let timer = Timer(timeInterval: configuration.debounce, repeats: false) { [weak self] _ in
-            self?.refresh(.powerEvent)
+        let timer = Timer(timeInterval: configuration.debounce, repeats: false) { [weak self] timer in
+            guard let self, self.pending === timer else { return }
+            self.refresh(.powerEvent)
         }
         pending = timer
         RunLoop.main.add(timer, forMode: .common)
@@ -110,13 +122,15 @@ public final class BatteryMonitor {
         guard isRunning, !state.sleeping else { return }
         pending?.invalidate()
         pending = nil
+        generation += 1
         state.sleep()
-        emit(.sleep)
+        emit(.sleep, acquiredAt: nil)
     }
 
     public func resumeFromSleep() {
         precondition(Thread.isMainThread)
         guard isRunning else { return }
+        generation += 1
         state.wake()
         refresh(.wake)
     }
@@ -130,13 +144,17 @@ public final class BatteryMonitor {
         let started = ProcessInfo.processInfo.systemUptime
         let snapshot = reader.snapshot()
         state.record(snapshot, at: started)
-        emit(reason)
+        emit(reason, acquiredAt: started)
     }
 
-    private func emit(_ reason: MonitorReason) {
-        let status = freshness
+    private func emit(_ reason: MonitorReason, acquiredAt: TimeInterval?) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let status = state.freshness(at: now, maxAge: configuration.maxAge)
+        sequence += 1
+        let stamp = MonitorObservationStamp(sessionID: sessionID, generation: generation,
+            sequence: sequence, acquiredAt: acquiredAt, emittedAt: now)
         handler?(MonitorUpdate(reason: reason, freshness: status,
-                               snapshot: status == .fresh ? state.snapshot : nil))
+                               snapshot: status == .fresh ? state.snapshot : nil, stamp: stamp))
     }
 
     deinit {

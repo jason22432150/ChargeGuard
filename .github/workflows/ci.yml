@@ -365,3 +365,26 @@ jobs:
           if "$cli" --notification-preview; then exit 1; fi
           if "$cli" --notification-preview --mock holding; then exit 1; fi
           swift test --skip-build --filter 'NotificationCoordinatorTests|ThermalPolicyTests|MockCooldownCycleTests'
+      - name: P05 combined sleep-aware thermal monitoring
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --watch --thermal --count 1 > "$RUNNER_TEMP/cg-thermal-watch.jsonl"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-thermal-watch.jsonl").read_text())
+          assert r["schemaVersion"] == 1 and not r["executionAuthorized"] and not r["physicalPolicyAvailable"]
+          b, t = r["battery"], r["thermal"]
+          assert b["reason"] == "startup" and b["stamp"]["sequence"] == 1 and b["stamp"]["generation"] == 0
+          assert b["stamp"]["acquiredAt"] <= b["stamp"]["emittedAt"]
+          assert t["mode"] == "registryDiagnostic" and not t["physicalPolicyAvailable"] and not t["executionAuthorized"]
+          assert t["state"] in ("fresh", "unavailable")
+          if t["state"] == "fresh":
+              assert t["evidence"]["status"] == "diagnosticOnly"
+              assert t["windowStartedAt"] == b["stamp"]["acquiredAt"]
+          PY
+          if "$cli" --thermal; then exit 1; fi
+          if "$cli" --watch --thermal --mock holding --count 1; then exit 1; fi
+          swift test --skip-build --filter 'MonitorThermalCoordinatorTests|MonitorTests|ThermalSamplingTests|SleepPolicyTests'

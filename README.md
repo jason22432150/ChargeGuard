@@ -223,3 +223,6 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 - `swift run chargeguard-cli --notification-preview --mock`：固定模擬通知決策，不發送通知或請求授權。
 - [CG-P05-006 通知管理](docs/CG-P05-006-notifications.md)
+
+- `swift run chargeguard-cli --watch --thermal --count 2`：合併唯讀電池/溫度觀測（沿用同一份快照），休眠失效、喚醒重採樣；不啟用控制。
+- [CG-P05-007 休眠喚醒監測整合](docs/CG-P05-007-sleep-monitoring.md)
