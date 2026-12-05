@@ -39,6 +39,34 @@ public struct SleepMemory: Encodable, Equatable, Sendable {
     public fileprivate(set) var lastSettings: PolicySettings?
     public init() {}
 
+    // Only the safety coordinator may complete a pre-sleep restoration.
+    // Do not run the ordinary awake charge policy or change the sleep phase.
+    internal func observingPreparationRestoration(_ sample: SleepSample, now: TimeInterval)
+        -> (memory: Self, thermal: ThermalAssessment)? {
+        guard phase == .preparing, sample.generation == generation,
+              sample.acquiredAt.isFinite, sample.acquiredAt >= 0,
+              sample.acquiredAt <= now, now - sample.acquiredAt <= SleepPolicy.maxSampleAge,
+              wakeAt.map({ sample.acquiredAt >= $0 }) ?? true,
+              lastSampleAt.map({ sample.acquiredAt >= $0 }) ?? true,
+              sample.input.settings == lastSettings,
+              sample.input.freshness == .fresh, !sample.input.sleeping,
+              let snapshot = sample.input.snapshot, snapshot.source == .mock,
+              snapshot.powerSource == .adapter,
+              snapshot.adapterConnection == .connected,
+              PolicyEngine.preflight(sample.input).state == .readyForEvaluation else { return nil }
+        let temperature = sample.input.thermalSample.flatMap { t -> ThermalSample? in
+            guard wakeAt.map({ t.acquiredAt >= $0 }) ?? true else { return nil }
+            return t
+        }
+        let input = PolicyInput(settings: sample.input.settings, freshness: .fresh,
+            snapshot: snapshot, thermalSample: temperature, monotonicNow: now)
+        let evaluated = ThermalPolicy.evaluate(input, memory: policyMemory.thermal)
+        var copy = self
+        copy.lastSampleAt = sample.acquiredAt
+        copy.policyMemory = .init(settings: nil, latch: nil, thermal: evaluated.memory)
+        return (copy, evaluated.assessment)
+    }
+
     // The coordinator owns restoration until explicit feedback AND a new observation.
     internal func retainingRestoration() -> Self {
         var copy = self

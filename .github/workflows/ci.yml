@@ -388,3 +388,5 @@ jobs:
           if "$cli" --thermal; then exit 1; fi
           if "$cli" --watch --thermal --mock holding --count 1; then exit 1; fi
           swift test --skip-build --filter 'MonitorThermalCoordinatorTests|MonitorTests|ThermalSamplingTests|SleepPolicyTests'
+      - name: P05 mock sleep charging and restoration regression
+        run: swift test --skip-build --filter 'MockSleepChargingCycleTests|SleepPolicyTests|SafetyCoordinatorTests|HelperRuntimeTests|MonitorThermalCoordinatorTests'

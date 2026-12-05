@@ -135,6 +135,45 @@ public enum SafetyCoordinator {
                 }
                 return output(.suspended, .recoveryDeferred)
             }
+            // While still preparing, finish only the already-dispatched
+            // restoration. Ordinary samples cannot run awake policy here.
+            // No retry/new dispatch is allowed on this path.
+            if state.sleep.phase == .preparing && event != .prepare {
+                if state.recovery.status == .awaitingConfirmation && event == .tick {
+                    let d = RecoveryController.advance(request: request, memory: state.recovery,
+                        now: now, feedback: feedback, simulationAllowed: true)
+                    state.recovery = d.nextMemory
+                    recoveryReason = d.reason
+                    if d.nextMemory.status == .completed {
+                        state.confirmedAt = now
+                        return output(.awaitingObservation, .waitingForObservation)
+                    }
+                    guard d.nextMemory.status == .awaitingConfirmation, d.dispatch == nil else {
+                        return fault(.recoveryFault)
+                    }
+                    return output(.recovering, .recoveryInProgress)
+                }
+                if state.recovery.status == .completed {
+                    guard let confirmedAt = state.confirmedAt else { return fault(.recoveryFault) }
+                    if now - confirmedAt >= observationTimeout { return fault(.observationTimeout) }
+                    if event == .sample, let sample, sample.acquiredAt > confirmedAt,
+                       let observed = state.sleep.observingPreparationRestoration(sample, now: now) {
+                        thermal = thermal || observed.thermal.inhibitRequired
+                        if thermal && !state.recovery.inhibitCharging { return fault(.thermalConstraintEscalated) }
+                        if !thermal || sample.input.snapshot?.isCharging == false {
+                            let reset = RecoveryController.advance(request: nil, memory: state.recovery,
+                                now: now, simulationAllowed: true)
+                            state.recovery = reset.nextMemory
+                            recoveryReason = reset.reason
+                            state.confirmedAt = nil
+                            state.sleep = observed.memory
+                            return output(.normal, .recoveryVerified)
+                        }
+                    }
+                    return output(.awaitingObservation, .waitingForObservation)
+                }
+                return output(.suspended, .recoveryDeferred)
+            }
             guard state.sleep.phase == .awake ||
                     (state.sleep.phase == .preparing && event == .prepare && proposal?.reason != .duplicateEvent) else {
                 return output(.suspended, .recoveryDeferred)

@@ -226,3 +226,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 - `swift run chargeguard-cli --watch --thermal --count 2`：合併唯讀電池/溫度觀測（沿用同一份快照），休眠失效、喚醒重採樣；不啟用控制。
 - [CG-P05-007 休眠喚醒監測整合](docs/CG-P05-007-sleep-monitoring.md)
+
+- [CG-P05-008 模擬休眠充電策略](docs/CG-P05-008-sleep-charging.md)：休眠前交易、受限供電復原與喚醒重新評估；不接入真實休眠控制。
