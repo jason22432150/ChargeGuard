@@ -17,6 +17,8 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("       chargeguard-cli --magsafe-diagnose")
+    print("       chargeguard-cli --magsafe-preview --mock")
     print("       chargeguard-cli --notification-preview --mock")
     print("       chargeguard-cli --watch --thermal [--interval 1...300] [--count 1...100000]")
     print("       chargeguard-cli --thermal-sample")
@@ -29,6 +31,29 @@ if args == ["--help"] {
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Read-only port catalog or explicitly simulated LED preference.
+if args.first == "--magsafe-diagnose" || args.first == "--magsafe-preview" {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    do {
+        let data: Data
+        if args == ["--magsafe-diagnose"] {
+            data = try encoder.encode(MagSafeDiagnostics.system())
+        } else if args == ["--magsafe-preview", "--mock"] {
+            let settings = PolicySettings(enabled: true, limits: PolicySettings.defaults().limits)
+            let reports = [79.0, 80, 85].map { soc in
+                MagSafePreview.evaluate(snapshot: .init(sampledAt: Date(timeIntervalSince1970: 0),
+                    source: .mock, presence: .present, powerSource: .adapter, chargePercent: soc,
+                    isCharging: false, adapterConnection: .connected), freshness: .fresh,
+                    settings: settings, mode: .greenAtOrAboveLimit, cable: .magSafe3, simulationAllowed: true)
+            }
+            data = try encoder.encode(reports)
+        } else { fail("Usage: --magsafe-diagnose or --magsafe-preview --mock") }
+        try FileHandle.standardOutput.write(contentsOf: data + Data("\n".utf8))
+        exit(0)
+    } catch { fail("Unable to output MagSafe report.", code: 1) }
 }
 // Deterministic notification decisions only, never calls UserNotifications.
 if args.first == "--notification-preview" {

@@ -228,3 +228,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P05-007 休眠喚醒監測整合](docs/CG-P05-007-sleep-monitoring.md)
 
 - [CG-P05-008 模擬休眠充電策略](docs/CG-P05-008-sleep-charging.md)：休眠前交易、受限供電復原與喚醒重新評估；不接入真實休眠控制。
+
+- `swift run chargeguard-cli --magsafe-diagnose`：有限機型接頭目錄及唯讀能力；不偵測實際線材或 LED。
+- `swift run chargeguard-cli --magsafe-preview --mock`：BAT-067/068 綠燈偏好模擬，無寫入。
+- [CG-P05-009 MagSafe 相容性與 LED](docs/CG-P05-009-magsafe.md)

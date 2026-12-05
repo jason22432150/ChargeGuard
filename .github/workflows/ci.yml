@@ -390,3 +390,27 @@ jobs:
           swift test --skip-build --filter 'MonitorThermalCoordinatorTests|MonitorTests|ThermalSamplingTests|SleepPolicyTests'
       - name: P05 mock sleep charging and restoration regression
         run: swift test --skip-build --filter 'MockSleepChargingCycleTests|SleepPolicyTests|SafetyCoordinatorTests|HelperRuntimeTests|MonitorThermalCoordinatorTests'
+      - name: P05 MagSafe catalog and LED preview isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --magsafe-diagnose > "$RUNNER_TEMP/cg-magsafe.json"
+          "$cli" --magsafe-preview --mock > "$RUNNER_TEMP/cg-magsafe-preview.json"
+          "$cli" --magsafe-preview --mock > "$RUNNER_TEMP/cg-magsafe-repeat.json"
+          cmp "$RUNNER_TEMP/cg-magsafe-preview.json" "$RUNNER_TEMP/cg-magsafe-repeat.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          r = json.loads((root / "cg-magsafe.json").read_text())
+          assert r["schemaVersion"] == 1
+          assert not any(r[k] for k in ("nativeLEDReadAvailable", "nativeLEDWriteAvailable", "physicalMachineVerified", "executionAuthorized"))
+          assert "connectedCable" not in r and "observedLED" not in r
+          rows = json.loads((root / "cg-magsafe-preview.json").read_text())
+          assert [x["desiredLED"] for x in rows] == ["systemManaged", "green", "green"]
+          assert all(x["simulated"] and not x["nativeWritePerformed"] and not x["executionAuthorized"] and "observedLED" not in x for x in rows)
+          PY
+          if "$cli" --magsafe-diagnose --mock; then exit 1; fi
+          if "$cli" --magsafe-preview; then exit 1; fi
+          swift test --skip-build --filter 'MagSafeTests|HardwareAcceptanceTests|MockSleepChargingCycleTests'
