@@ -54,7 +54,13 @@ def summarize(trace, expected, duration, interval, elapsed, user_cpu, system_cpu
                 "Invalid RSS sample")
         last = at
         rss.append(kib)
-    report = monitor.validate(trace, expected)
+    # The dynamically loaded monitor and packager each load evidence.py
+    # independently; their EvidenceError classes have different identities.
+    # Translate only the expected validation exception at this boundary.
+    try:
+        report = monitor.validate(trace, expected)
+    except monitor.Error as exc:
+        raise Error("Monitor trace rejected: " + str(exc)) from exc
     require(completion != "eventLimitReached" or report["rows"] == monitor.MAX_ROWS,
             "Child exited before requested observation completed")
     require(completion != "durationReached" or elapsed >= duration, "Duration not reached")

@@ -70,8 +70,15 @@ class MonitorPerformanceTests(unittest.TestCase):
     def test_invalid_trace_cannot_become_performance_evidence(self):
         row = f.row()
         row["executionAuthorized"] = True
-        with self.assertRaises(m.Error):
+        with self.assertRaisesRegex(m.Error, "Monitor trace rejected: Unexpected authority flag"):
             self.summary(trace=f.encode(row))
+
+    def test_malformed_trace_normalizes_dependency_exception(self):
+        with self.assertRaisesRegex(m.Error, "Monitor trace rejected: Duplicate JSON field") as caught:
+            self.summary(trace=b'{"a":1,"a":2}\n')
+        self.assertIs(type(caught.exception), m.Error)
+        self.assertIsInstance(caught.exception.__cause__, m.monitor.Error)
+        self.assertIsNot(m.Error, m.monitor.Error)
 
     def test_summary_omits_raw_telemetry_and_pid(self):
         r = self.summary()
