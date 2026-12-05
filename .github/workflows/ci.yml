@@ -337,3 +337,5 @@ jobs:
           if "$cli" --thermal-sample --mock; then exit 1; fi
           if "$cli" --watch --thermal-sample; then exit 1; fi
           swift test --skip-build --filter 'ThermalSamplingTests|ThermalEvidenceTests|ThermalPolicyTests'
+      - name: P05 mock charging thermal protection regression
+        run: swift test --skip-build --filter 'MockThermalChargingTests|MockChargingTransactionTests|ThermalSamplingTests|ThermalPolicyTests|MockSystemHandoverTests'

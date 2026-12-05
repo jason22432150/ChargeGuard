@@ -214,3 +214,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 - `swift run chargeguard-cli --thermal-sample`：單次唯讀溫度採樣視窗與有效性報告，不啟動背景監測或控制。
 - [CG-P05-002 溫度採樣管理](docs/CG-P05-002-thermal-sampling.md)
+
+- [CG-P05-003 模擬充電過熱保護](docs/CG-P05-003-charging-thermal.md)：採樣 session、熱策略、持久化交易及 mock readback；未開放實體控制。

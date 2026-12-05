@@ -15,6 +15,7 @@ public final class MockHardwareBackend: BatteryBackend {
     private let id = UUID()
     private var initial: BatterySnapshot
     private let evolvingDischarge: Bool
+    private let correlatedChargingTelemetry: Bool
     private let simulationAllowed: Bool
     private let fault: MockHardwareFault
     private let handoverFault: MockHardwareFault
@@ -29,12 +30,14 @@ public final class MockHardwareBackend: BatteryBackend {
     private var pending: (request: HardwareRequest, acknowledgement: HardwareAcknowledgement)?
 
     public init(snapshot: BatterySnapshot, simulationAllowed: Bool = false, fault: MockHardwareFault = .none,
-                evolvingDischarge: Bool = false, handoverFault: MockHardwareFault = .none) throws {
+                evolvingDischarge: Bool = false, handoverFault: MockHardwareFault = .none,
+                correlatedChargingTelemetry: Bool = false) throws {
         guard snapshot.source == .mock else { throw HardwareError.invalidState }
         initial = snapshot
         self.simulationAllowed = simulationAllowed
         self.fault = fault
         self.evolvingDischarge = evolvingDischarge
+        self.correlatedChargingTelemetry = correlatedChargingTelemetry
         self.handoverFault = handoverFault
     }
 
@@ -145,7 +148,7 @@ public final class MockHardwareBackend: BatteryBackend {
         // Opt-in discharge fixture synthesizes correlated telemetry from its
         // control state; this is NOT an independent physical sensor.
         let telemetry: BatterySnapshot
-        if evolvingDischarge, applied != nil {
+        if (evolvingDischarge || correlatedChargingTelemetry), applied != nil {
             telemetry = .init(sampledAt: Date(timeIntervalSince1970: now), source: .mock,
                 presence: initial.presence, powerSource: supply == .forcedBattery ? .battery : .adapter,
                 chargePercent: initial.chargePercent,

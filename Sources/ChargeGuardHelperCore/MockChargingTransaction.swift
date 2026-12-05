@@ -15,6 +15,8 @@ public struct ChargingTransactionStatus: Encodable, Sendable {
     public let phase: ChargingTransactionPhase
     public let record: JournalRecord?
     public let runtime: RuntimeSnapshot
+    public let policyReason: PolicyReason?
+    public let thermalInhibitRequired: Bool
     public let simulated = true
     public let executionAuthorized = false
 }
@@ -26,17 +28,30 @@ public final class MockChargingTransaction {
     private let runtime: HelperRuntimeCoordinator
     private let backend: MockHardwareBackend
     private let owner: OwnerSession
+    private let thermalFixture: Bool
+    private var policyReason: PolicyReason?
+    private var thermalInhibitRequired = false
     private var phase: ChargingTransactionPhase = .ready
     private var record: JournalRecord?
     private var request: HardwareRequest?
     private var acknowledgement: HardwareAcknowledgement?
     private var handover: MockSystemHandover?
 
-    public init(directoryURL: URL, snapshot: BatterySnapshot, now: TimeInterval,
+    public convenience init(directoryURL: URL, snapshot: BatterySnapshot, now: TimeInterval,
                 simulationAllowed: Bool = false, fault: MockHardwareFault = .none, handoverFault: MockHardwareFault = .none) throws {
+        try self.init(directoryURL: directoryURL, snapshot: snapshot, now: now,
+                      simulationAllowed: simulationAllowed, fault: fault, handoverFault: handoverFault,
+                      thermalFixture: false)
+    }
+
+    internal init(directoryURL: URL, snapshot: BatterySnapshot, now: TimeInterval,
+                  simulationAllowed: Bool, fault: MockHardwareFault, handoverFault: MockHardwareFault = .none,
+                  thermalFixture: Bool) throws {
         guard simulationAllowed else { throw ChargingTransactionError.simulationRequired }
         guard now.isFinite, now >= 0 else { throw HardwareError.invalidClock }
-        backend = try MockHardwareBackend(snapshot: snapshot, simulationAllowed: true, fault: fault, handoverFault: handoverFault)
+        self.thermalFixture = thermalFixture
+        backend = try MockHardwareBackend(snapshot: snapshot, simulationAllowed: true, fault: fault,
+                                          handoverFault: handoverFault, correlatedChargingTelemetry: thermalFixture)
         let rt = try HelperRuntimeCoordinator(directoryURL: directoryURL, simulationAllowed: true)
         // Fixed fictional host identity and service state for this fixture.
         // Neither is authenticated or obtained from the real OS.
@@ -47,9 +62,10 @@ public final class MockChargingTransaction {
         runtime = rt
     }
     public func status() -> ChargingTransactionStatus {
-        .init(phase: phase, record: record, runtime: runtime.snapshot())
+        .init(phase: phase, record: record, runtime: runtime.snapshot(), policyReason: policyReason,
+              thermalInhibitRequired: thermalInhibitRequired)
     }
-    private func lockForReview(now: TimeInterval) {
+    internal func lockForReview(now: TimeInterval) {
         phase = .reviewRequired
         // Keep existing persisted evidence. Do not manufacture a rejected
         // acknowledgement for an operation whose outcome is unknown.
@@ -58,18 +74,30 @@ public final class MockChargingTransaction {
 
     @discardableResult
     public func start(settings: PolicySettings, now: TimeInterval) throws -> ChargingTransactionStatus {
+        try startInternal(settings: settings, thermalSample: nil, now: now, thermalPath: false)
+    }
+
+    internal func startThermal(settings: PolicySettings, thermalSample: ThermalSample?,
+                               now: TimeInterval) throws -> ChargingTransactionStatus {
+        try startInternal(settings: settings, thermalSample: thermalSample, now: now, thermalPath: true)
+    }
+
+    private func startInternal(settings: PolicySettings, thermalSample: ThermalSample?, now: TimeInterval,
+                               thermalPath: Bool) throws -> ChargingTransactionStatus {
         guard phase == .ready else { throw ChargingTransactionError.invalidTransition }
-        // P04-007 only covers ordinary charge permission, not active discharge,
-        // sleep or thermal control. Those require separate integration tests.
-        guard settings.aboveLimitMode == .maintain, !settings.thermal.enabled,
+        guard thermalPath == thermalFixture, settings.aboveLimitMode == .maintain,
+              settings.thermal.enabled == thermalPath,
+              (!thermalPath || settings.enabled),
               settings.sleepChargingMode == .maintain else {
             throw ChargingTransactionError.unsupportedPolicy
         }
         do {
             let observed = try backend.readback(now: now)
             let sample = SleepSample(input: .init(settings: settings, freshness: .fresh,
-                snapshot: observed.snapshot), generation: 0, acquiredAt: observed.acquiredAt)
+                snapshot: observed.snapshot, thermalSample: thermalSample), generation: 0, acquiredAt: observed.acquiredAt)
             let proposed = try runtime.evaluate(.sample, sample: sample, session: owner, now: now)
+            policyReason = proposed.decision.trace.policyReason
+            thermalInhibitRequired = proposed.decision.inhibitCharging
             guard let prepared = proposed.prepared else {
                 phase = .noOperation
                 return status()
@@ -77,7 +105,9 @@ public final class MockChargingTransaction {
             record = prepared
             let command: HardwareCommand
             switch prepared.operation {
-            case .allowCharging: command = .allowCharging
+            case .allowCharging:
+                guard !thermalInhibitRequired else { throw ChargingTransactionError.unexpectedOperation }
+                command = .allowCharging
             case .inhibitCharging: command = .inhibitCharging
             default: throw ChargingTransactionError.unexpectedOperation
             }
@@ -90,7 +120,7 @@ public final class MockChargingTransaction {
             acknowledgement = ack
             guard ack.requestID == req.id, ack.command == req.command,
                   ack.inhibitCharging == req.inhibitCharging,
-                  ack.acknowledgedAt == now else {
+                  ack.backendID == observed.backendID, ack.acknowledgedAt == now else {
                 throw ChargingTransactionError.acknowledgementUncertain
             }
             switch ack.status {
@@ -129,6 +159,12 @@ public final class MockChargingTransaction {
                   read.chargingPermission == .allowed || read.chargingPermission == .inhibited else {
                 throw ChargingTransactionError.readbackMismatch
             }
+            if thermalFixture {
+                guard read.snapshot.powerSource == .adapter, read.snapshot.isCharging != nil,
+                      record.operation != .inhibitCharging || read.snapshot.isCharging == false else {
+                    throw ChargingTransactionError.readbackMismatch
+                }
+            }
             // Map only verified fixture control flags. Do not infer charge
             // permission from the original static isCharging telemetry.
             self.record = try runtime.verify(.init(id: record.id, operation: record.operation,
@@ -143,7 +179,7 @@ public final class MockChargingTransaction {
         }
     }
     public func beginSystemHandover(now: TimeInterval) throws -> SystemHandoverStatus {
-        guard phase == .verified else { throw SystemHandoverError.unsafeState }
+        guard phase == .verified, !thermalFixture else { throw SystemHandoverError.unsafeState }
         do {
             let tx = try MockSystemHandover.begin(runtime: runtime, backend: backend, owner: owner, now: now)
             handover = tx
