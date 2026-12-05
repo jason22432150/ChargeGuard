@@ -49,14 +49,16 @@ public final class BatteryPresentationModel: ObservableObject {
             token = UUID()
             let current = token
             lifecycle = .running
-            publish(newSession.presentation(now: clock()))
+            let now = clock()
+            publish(newSession.presentation(now: now), evaluatedAt: now)
             guard lifecycle == .running else { return false }
             let started = monitor.start { [weak self] update in
                 guard let self, self.token == current, self.lifecycle == .running,
                       let session = self.session else { return }
                 // Consume synchronously at emission. Never dispatch this to a
                 // later task and accidentally regress the presentation clock.
-                self.publish(session.consume(update))
+                let value = session.consume(update)
+                self.publish(value, evaluatedAt: update.stamp?.emittedAt ?? self.clock())
             }
             if !started, lifecycle == .running { fail() }
             return started && lifecycle == .running
@@ -69,7 +71,8 @@ public final class BatteryPresentationModel: ObservableObject {
     public func refresh() {
         precondition(Thread.isMainThread)
         guard lifecycle == .running, let session else { return }
-        publish(session.presentation(now: clock()))
+        let now = clock()
+        publish(session.presentation(now: now), evaluatedAt: now)
     }
 
     private func cancelExpiry() {
@@ -78,7 +81,7 @@ public final class BatteryPresentationModel: ObservableObject {
         expiryDeadline = nil
     }
 
-    private func publish(_ value: ReadOnlyPresentation) {
+    private func publish(_ value: ReadOnlyPresentation, evaluatedAt: TimeInterval) {
         cancelExpiry()
         presentation = value
         if value.phase == .fault {
@@ -97,8 +100,16 @@ public final class BatteryPresentationModel: ObservableObject {
         if let age = value.temperatureObservedAge {
             remaining.append(ThermalSamplingSession.maximumAge - age)
         }
-        guard let delay = remaining.min(), delay.isFinite, delay > 0, now.isFinite else { return }
-        expiryDeadline = now + delay
+        guard let remainingAge = remaining.min(), remainingAge.isFinite, remainingAge > 0 else { return }
+        let deadline = evaluatedAt + remainingAge
+        guard deadline.isFinite, now.isFinite, now >= evaluatedAt else {
+            fail()
+            return
+        }
+        // Do not extend the observation lifetime by synchronous UI work.
+        // A deadline already reached is rechecked at the next run-loop turn.
+        let delay = max(0.001, deadline - now)
+        expiryDeadline = deadline
         let current = token
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] timer in
             guard let self, self.token == current, self.expiryTimer === timer else { return }
@@ -119,6 +130,7 @@ public final class BatteryPresentationModel: ObservableObject {
 
     public func stop() {
         precondition(Thread.isMainThread)
+        guard lifecycle != .stopped else { return }
         token = UUID()
         cancelExpiry()
         if lifecycle == .running { monitor.stop() }

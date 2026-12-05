@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import Combine
 import XCTest
 import ChargeGuardCore
 @testable import ChargeGuardMonitoring
@@ -59,6 +60,7 @@ final class BatteryPresentationModelTests: XCTestCase {
         XCTAssertEqual(m.presentation?.phase, .stopped)
         XCTAssertNil(m.expiryDeadline)
         m.stop()
+        XCTAssertEqual(m.presentation?.phase, .stopped)
         XCTAssertEqual(d.stops, 1)
     }
     func testRefreshExpiresTemperatureSeparatelyWithoutNewSensorRead() throws {
@@ -79,6 +81,24 @@ final class BatteryPresentationModelTests: XCTestCase {
         m.refresh()
         XCTAssertEqual(m.presentation?.phase, .stale)
         XCTAssertNil(m.presentation?.chargePercent)
+        XCTAssertNil(m.expiryDeadline)
+        XCTAssertEqual(d.starts, 1)
+    }
+    func testSynchronousSubscriberWorkDoesNotExtendExpiry() throws {
+        let d = Driver(), c = Clock(), id = UUID()
+        d.initial = update(id, .startup, 1, 0, 0, battery())
+        let m = make(d, c)
+        defer { m.stop() }
+        let subscription = m.$presentation.sink { value in
+            if value?.phase == .observed { c.now += 2 }
+        }
+        defer { subscription.cancel() }
+        XCTAssertTrue(m.start())
+        XCTAssertEqual(c.now, 2)
+        XCTAssertEqual(m.expiryDeadline, 60)
+        c.now = 60
+        m.refresh()
+        XCTAssertEqual(m.presentation?.phase, .stale)
         XCTAssertNil(m.expiryDeadline)
         XCTAssertEqual(d.starts, 1)
     }

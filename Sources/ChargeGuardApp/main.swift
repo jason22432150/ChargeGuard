@@ -18,6 +18,12 @@ func selfCheck() -> Int32 {
         "monitoringConnected": false,
         "monitoringImplemented": true,
         "notificationDeliveryAvailable": false,
+        "nativeLEDControlAvailable": false,
+        "helperInstallationAvailable": false,
+        "policySimulationOnly": true,
+        "notificationSimulationOnly": true,
+        "magSafeSimulationOnly": true,
+        "supportedInterfaceLanguages": InterfaceLanguage.allCases.map(\.rawValue),
         "executionAuthorized": false
     ]
     do {
@@ -215,14 +221,15 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         let window = ensurePreferencesWindow()
         let regular = NSApplication.shared.setActivationPolicy(.regular)
             && NSApplication.shared.activationPolicy() == .regular
-        let hide = AppearanceVisibility.shouldHide(requested: requested,
-            windowReady: window.contentViewController != nil, regularActivation: regular, menuReady: menuReady)
-        if hide {
-            // Present a reachable window before hiding the status item.
+        if regular && menuReady && window.contentViewController != nil {
+            // Present the alternative before evaluating the final gate.
             popover?.close()
             NSApplication.shared.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
+        let hide = AppearanceVisibility.shouldHide(requested: requested,
+            windowReady: window.contentViewController != nil && window.isVisible && !window.isMiniaturized,
+            regularActivation: regular, menuReady: menuReady)
         item.isVisible = !hide
         appearance.recordVisibility(hide)
     }

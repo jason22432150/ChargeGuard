@@ -461,7 +461,9 @@ jobs:
           assert report["schemaVersion"] == 1
           assert report["bundleIdentifier"] == info["CFBundleIdentifier"]
           assert report["agentBundle"] is True and report["monitoringImplemented"] is True
-          assert not any(report[k] for k in ("physicalControlAvailable", "monitoringConnected", "notificationDeliveryAvailable", "executionAuthorized"))
+          assert not any(report[k] for k in ("physicalControlAvailable", "monitoringConnected", "notificationDeliveryAvailable", "nativeLEDControlAvailable", "helperInstallationAvailable", "executionAuthorized"))
+          assert all(report[k] is True for k in ("policySimulationOnly", "notificationSimulationOnly", "magSafeSimulationOnly"))
+          assert set(report["supportedInterfaceLanguages"]) == {"zh-Hant", "zh-Hans", "en"}
           PY
           if "$bundle/Contents/MacOS/chargeguard-app" --unknown; then exit 1; fi
       - name: P06 read-only presentation lifecycle regression
@@ -490,3 +492,5 @@ jobs:
               for key in re.findall(r'\btr\("([^"\n]+)"', path.read_text()):
                   assert key in keys, (str(path), key)
           PY
+      - name: P06 integrated read-only app acceptance
+        run: swift test --skip-build --filter 'P06IntegrationTests|BatteryPresentationModelTests|MenuBarPresentationTests|BatteryDetailPresentationTests|AppearancePreferencesTests|PolicyPreviewPreferencesTests|NotificationPreviewPreferencesTests|MagSafePreferenceTests|InterfaceLanguageTests'
