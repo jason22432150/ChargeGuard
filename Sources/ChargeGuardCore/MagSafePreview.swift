@@ -1,6 +1,6 @@
 import Foundation
 
-public enum MagSafeFixtureCable: String, Encodable, Sendable {
+public enum MagSafeFixtureCable: String, Encodable, Hashable, Sendable {
     case original, magSafe2, magSafe3, usbC, disconnected, unknown
 }
 public enum MagSafePreviewMode: String, Encodable, Sendable {

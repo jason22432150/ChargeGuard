@@ -125,6 +125,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     private let appearance = MenuBarAppearance()
     private let policyPreview = PolicyPreviewModel()
     private let notificationPreview = NotificationPreviewModel()
+    private let magSafePreview = MagSafePreferenceModel()
     private var iconSubscription: AnyCancellable?
     private var preferencesWindow: NSWindow?
     private var visibilitySubscription: AnyCancellable?
@@ -192,6 +193,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
                 }.tabItem { Text("外觀") }
                 PolicyPreviewPanel(model: policyPreview).tabItem { Text("策略模擬") }
                 NotificationPreviewPanel(model: notificationPreview).tabItem { Text("通知") }
+                MagSafePreferencesPanel(model: magSafePreview, policy: policyPreview).tabItem { Text("MagSafe") }
             }.frame(width: 480, height: 560))
         window.center()
         preferencesWindow = window
