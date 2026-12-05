@@ -468,3 +468,5 @@ jobs:
         run: swift test --skip-build --filter 'BatteryPresentationModelTests|P05IntegrationTests|MonitorThermalCoordinatorTests|MonitorTests'
       - name: P06 menu bar descriptor and freshness regression
         run: swift test --skip-build --filter 'MenuBarPresentationTests|BatteryPresentationModelTests|P05IntegrationTests'
+      - name: P06 battery detail provenance and panel regression
+        run: swift test --skip-build --filter 'BatteryDetailPresentationTests|BatteryDetailsTests|BatteryPresentationModelTests|MenuBarPresentationTests|P05IntegrationTests'

@@ -38,7 +38,7 @@ struct ShellPanel: View {
         switch value.phase {
         case .waiting: return "等待電池觀測"
         case .observed:
-            if let percent = value.chargePercent { return String(format: "%.0f%%", percent) }
+            if let percent = value.chargePercent { return "\(Int(percent.rounded(.down)))%" }
             return "電量無法取得"
         case .noBattery: return "無內建電池"
         case .unavailable: return "電池資料無法取得"
@@ -71,9 +71,10 @@ struct ShellPanel: View {
     }
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Image(systemName: "battery.100")
+                Image(systemName: "shield")
                     .font(.title2)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -84,12 +85,18 @@ struct ShellPanel: View {
             Divider()
             Text("電池狀態").font(.subheadline.weight(.semibold))
             Text(statusText).font(.title3.monospacedDigit())
+            if let value = model.presentation, value.phase == .observed, let percent = value.chargePercent {
+                ProgressView(value: percent, total: 100)
+                    .accessibilityLabel("電池電量")
+                    .accessibilityValue("\(Int(percent.rounded(.down)))%")
+            }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow { Text("供電來源"); Text(powerText) }
                 GridRow { Text("充電狀態"); Text(chargingText) }
                 GridRow { Text("溫度候選值"); Text(temperatureText).monospacedDigit() }
             }
             .font(.callout)
+            BatteryDetailPanel(value: model.presentation)
             Text("溫度為未經實機驗證的診斷觀測值。充放電、熱保護與 MagSafe 控制尚未開放。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -114,7 +121,8 @@ struct ShellPanel: View {
             }
         }
         .padding(16)
-        .frame(width: 320)
+        }
+        .frame(width: 340, height: 500)
     }
 }
 

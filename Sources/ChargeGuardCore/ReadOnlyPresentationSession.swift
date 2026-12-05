@@ -16,6 +16,8 @@ public struct ReadOnlyPresentation: Encodable, Sendable {
     public let isCharging: Bool?
     public let minutesToEmpty: Int?
     public let minutesToFull: Int?
+    public let systemHealth: SystemBatteryHealth?
+    public let diagnosticDetails: BatteryDetailPresentation?
     public let temperatureCandidateCelsius: Double?
     public let temperatureObservedAge: TimeInterval?
     public let batteryObservedAge: TimeInterval?
@@ -73,7 +75,7 @@ public final class ReadOnlyPresentationSession {
     }
     private func empty(_ phase: PresentationPhase) -> ReadOnlyPresentation {
         .init(phase: phase, source: nil, presence: nil, chargePercent: nil,
-              powerSource: nil, isCharging: nil, minutesToEmpty: nil, minutesToFull: nil, temperatureCandidateCelsius: nil,
+              powerSource: nil, isCharging: nil, minutesToEmpty: nil, minutesToFull: nil, systemHealth: nil, diagnosticDetails: nil, temperatureCandidateCelsius: nil,
               temperatureObservedAge: nil, batteryObservedAge: nil)
     }
     public func presentation(now: TimeInterval) -> ReadOnlyPresentation {
@@ -86,7 +88,7 @@ public final class ReadOnlyPresentationSession {
         guard age.isFinite, age >= 0, age < Self.maximumBatteryAge else { return empty(.stale) }
         if snapshot.presence == .absent {
             return .init(phase: .noBattery, source: snapshot.source, presence: .absent,
-                         chargePercent: nil, powerSource: nil, isCharging: nil, minutesToEmpty: nil, minutesToFull: nil,
+                         chargePercent: nil, powerSource: nil, isCharging: nil, minutesToEmpty: nil, minutesToFull: nil, systemHealth: nil, diagnosticDetails: nil,
                          temperatureCandidateCelsius: nil, temperatureObservedAge: nil, batteryObservedAge: age)
         }
         guard snapshot.presence == .present else { return empty(.unavailable) }
@@ -109,6 +111,8 @@ public final class ReadOnlyPresentationSession {
                          ? snapshot.minutesToEmpty : nil,
                      minutesToFull: consistent && snapshot.powerSource == .adapter && snapshot.isCharging == true
                          ? snapshot.minutesToFull : nil,
+                     systemHealth: snapshot.systemHealth,
+                     diagnosticDetails: BatteryDetailPresentation.observe(snapshot),
                      temperatureCandidateCelsius: temperature, temperatureObservedAge: thermalAge,
                      batteryObservedAge: age)
     }
