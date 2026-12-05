@@ -245,3 +245,5 @@ jobs:
           PY
           if "$cli" --intel-diagnose --mock; then exit 1; fi
           if "$cli" --apple-silicon-diagnose --intel-diagnose; then exit 1; fi
+      - name: P04 mock charging transaction regression
+        run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
