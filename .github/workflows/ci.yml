@@ -630,3 +630,10 @@ jobs:
           assert g["suggestedManualRecovery"]["introductionRead"] is False
           assert not any(r[k] for k in ("domainAuthenticityVerified","automaticMigrationAvailable","preferencesModified","filesDeleted","systemSettingsModified","hardwareRestorationVerified","executionAuthorized","releaseAuthorized"))
           PY
+      - name: P07 integrated development acceptance evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/tests -p 'test_dev_acceptance.py'
+          python3 -B scripts/summarize-dev-acceptance.py --expected-commit "$GITHUB_SHA" --reports-directory "$RUNNER_TEMP" > "$RUNNER_TEMP/cg-dev-acceptance.json"
+          cat "$RUNNER_TEMP/cg-dev-acceptance.json"
