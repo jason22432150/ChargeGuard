@@ -17,6 +17,7 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print("Usage: chargeguard-cli [--mock charging|holding|discharging|pluggedDischarging|absent|invalid] [--watch [--interval 1...300] [--count 1...100000] [--log-events]] | --diagnose [--mock SCENARIO]")
+    print("       chargeguard-cli --notification-preview --mock")
     print("       chargeguard-cli --thermal-sample")
     print("       chargeguard-cli --thermal-diagnose [--mock]")
     print("       chargeguard-cli --hardware-acceptance")
@@ -27,6 +28,25 @@ if args == ["--help"] {
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Deterministic notification decisions only, never calls UserNotifications.
+if args.first == "--notification-preview" {
+    guard args == ["--notification-preview", "--mock"] else { fail("Usage: --notification-preview --mock") }
+    do {
+        let c = try NotificationCoordinator(timeZone: TimeZone(secondsFromGMT: 0)!, simulationAllowed: true)
+        let prefs = NotificationPreferences(enabled: true)
+        let start = Date(timeIntervalSince1970: 1735775990)
+        var reports = [c.evaluate([.chargingOverheat, .criticalBattery], preferences: prefs, now: 0, wall: start)]
+        try c.muteThermalToday(now: 1, wall: start.addingTimeInterval(1))
+        reports.append(c.evaluate([.dischargingOverheat], preferences: prefs, now: 2, wall: start.addingTimeInterval(2)))
+        reports.append(c.evaluate([.chargingOverheat, .controlReviewRequired], preferences: prefs,
+                                  now: 300, wall: start.addingTimeInterval(300)))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(reports) + Data("\n".utf8))
+        exit(0)
+    } catch { fail("Unable to output notification preview.", code: 1) }
 }
 // Single bounded observation window; no background polling or control.
 if args.first == "--thermal-sample" {

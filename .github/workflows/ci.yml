@@ -343,3 +343,25 @@ jobs:
         run: swift test --skip-build --filter 'MockThermalDischargeTests|MockDischargeCycleTests|ThermalSamplingTests|SafetyCoordinatorTests|MockThermalChargingTests'
       - name: P05 mock cooldown and charging recovery regression
         run: swift test --skip-build --filter 'MockCooldownCycleTests|MockThermalChargingTests|MockThermalDischargeTests|ThermalPolicyTests|ThermalSamplingTests|HelperRuntimeTests'
+      - name: P05 notification preview isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --notification-preview --mock > "$RUNNER_TEMP/cg-notification.json"
+          "$cli" --notification-preview --mock > "$RUNNER_TEMP/cg-notification-repeat.json"
+          cmp "$RUNNER_TEMP/cg-notification.json" "$RUNNER_TEMP/cg-notification-repeat.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-notification.json").read_text())
+          assert len(r) == 3
+          assert all(x["simulated"] and not x["deliveryAuthorized"] and not x["executionAuthorized"] and not x["clockFault"] for x in r)
+          assert [d["disposition"] for d in r[0]["decisions"]] == ["preview", "preview"]
+          assert r[1]["decisions"][0]["disposition"] == "mutedToday"
+          assert "thermalMuteUntil" not in r[2]
+          assert [d["disposition"] for d in r[2]["decisions"]] == ["preview", "preview"]
+          PY
+          if "$cli" --notification-preview; then exit 1; fi
+          if "$cli" --notification-preview --mock holding; then exit 1; fi
+          swift test --skip-build --filter 'NotificationCoordinatorTests|ThermalPolicyTests|MockCooldownCycleTests'

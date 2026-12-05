@@ -220,3 +220,6 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P05-004 模擬放電過熱保護](docs/CG-P05-004-discharge-thermal.md)：採樣隔離、受限供電復原、復原期間證據中斷鎖定；不啟用實體控制。
 
 - [CG-P05-005 模擬降溫及充電恢復](docs/CG-P05-005-cooldown.md)：同一 Runtime 的持續觀測、顯式 fixture evidence 更新、熱 hold 與恢復交易；未開放實體控制。
+
+- `swift run chargeguard-cli --notification-preview --mock`：固定模擬通知決策，不發送通知或請求授權。
+- [CG-P05-006 通知管理](docs/CG-P05-006-notifications.md)
