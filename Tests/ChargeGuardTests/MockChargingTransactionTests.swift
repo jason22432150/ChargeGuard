@@ -107,6 +107,17 @@ final class MockChargingTransactionTests: XCTestCase {
             XCTAssertThrowsError(try make(root))
         }
     }
+    func testPreflightReadbackFailureNeverCreatesCheckpoint() throws {
+        let root = try fixture()
+        let tx = try make(root, fault: .initialReadbackUnavailable)
+        XCTAssertThrowsError(try tx.start(settings: settings, now: 0)) {
+            XCTAssertEqual($0 as? HardwareError, .readbackUnavailable)
+        }
+        XCTAssertEqual(tx.status().phase, .reviewRequired)
+        XCTAssertTrue(tx.status().runtime.reviewRequired)
+        XCTAssertNil(try checkpoint(root))
+        XCTAssertThrowsError(try tx.start(settings: settings, now: 1))
+    }
     func testExternalCheckpointChangeBlocksVerification() throws {
         let root = try fixture()
         let tx = try make(root)

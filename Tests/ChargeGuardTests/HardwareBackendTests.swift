@@ -83,6 +83,25 @@ final class HardwareBackendTests: XCTestCase {
         _ = try unavailable.execute(.init(command: .inhibitCharging), now: 0)
         XCTAssertThrowsError(try unavailable.readback(now: 1))
     }
+    func testReadbackFaultTimingDistinguishesPreflightAndPostApply() throws {
+        let post = try mock(.readbackUnavailable)
+        XCTAssertEqual(try post.readback(now: 0).revision, 0)
+        let ack = try post.execute(.init(command: .inhibitCharging), now: 1)
+        XCTAssertEqual(ack.status, .acknowledged)
+        XCTAssertThrowsError(try post.readback(now: 2)) {
+            XCTAssertEqual($0 as? HardwareError, .readbackUnavailable)
+        }
+        XCTAssertThrowsError(try post.execute(.init(command: .allowCharging), now: 3)) {
+            XCTAssertEqual($0 as? HardwareError, .reviewRequired)
+        }
+        let pre = try mock(.initialReadbackUnavailable)
+        XCTAssertThrowsError(try pre.readback(now: 0)) {
+            XCTAssertEqual($0 as? HardwareError, .readbackUnavailable)
+        }
+        XCTAssertThrowsError(try pre.execute(.init(command: .inhibitCharging), now: 1)) {
+            XCTAssertEqual($0 as? HardwareError, .reviewRequired)
+        }
+    }
     func testReadbackCorrelationAndFreshness() throws {
         let backend = try mock()
         let request = HardwareRequest(command: .allowCharging)

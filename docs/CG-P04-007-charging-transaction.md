@@ -5,3 +5,6 @@
 - disabled/blocked 無 intent -> noOperation，不寫 journal。rejected explicit negative ACK -> failed checkpoint；uncertain/dispatch error 留 prepared，錯誤/過期/不符 readback 保留 acknowledged，撤銷 Runtime 並鎖定 transaction，無偽造成功/失敗證據、無重試、無清除、無 replay。status.record 是最後成功回傳的 checkpoint cache，發生例外後 disk may be newer，需以持久化紀錄為準。重啟既有 checkpoint 拒絕 acquire。外部刪除不等於已安全，不保證跨程序鎖或持久化 fault。
 - 不支援連續充電週期、SOC 演進、切換設定、實際恢復系統管理、熱或睡眠事件；固定 fixture start/verify，沒有 timer，10 秒期限沿用 backend/journal，15 秒服務證據沿用 Runtime。已驗證不代表物理控制或可釋放，仍不得安裝/寫入。P04-008/009 擴展主動放電及復原，P04-010 真機 gate。正式簽章、安全復原、SMC/native writer 仍未完成。
 - 9 XCTest methods（預計總 253）涵蓋上/下限、disabled、explicit opt-in、foreign source、discharge denial、false/lost/rejected ACK、missing/stale/timeout readback、external journal change；新增 focused CI regression。無實機證據。
+
+## CI #34 修正（CG-P04-007）
+CI #34 (47461175708) Build success，Unit tests 執行 253、1 failure：testUnavailableStaleAndTimeoutReadbackLock，caught readbackUnavailable。根因為 readbackUnavailable fixture 在初次 policy sample 即拒絕讀取。修正其作用範圍為已套用命令後的讀回，另增 initialReadbackUnavailable 明確模擬初次觀察失敗，仍一律鎖定後續命令。新增兩個回歸測試，預計 255 methods；原測試未刪除或放寬。初次失敗無 checkpoint、post-apply 失敗保留 acknowledged，兩者均不得繼續交易。這是 fixture 修正，非實機復原，所有 control flags 仍 false。P04-008 須以本修正 CI 結果為前置。

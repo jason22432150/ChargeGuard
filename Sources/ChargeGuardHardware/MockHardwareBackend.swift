@@ -3,6 +3,7 @@ import ChargeGuardCore
 
 public enum MockHardwareFault: Equatable, Sendable {
     case none, rejectBeforeApply, acknowledgeWithoutApplying, loseAcknowledgementAfterApply, readbackUnavailable
+    case initialReadbackUnavailable
 }
 
 // A deterministic control-state fixture, not a physical battery plant.
@@ -106,7 +107,10 @@ public final class MockHardwareBackend: BatteryBackend {
 
     public func readback(now: TimeInterval) throws -> HardwareReadback {
         try clock(now)
-        guard fault != .readbackUnavailable else {
+        // Distinguish a preflight observation failure from loss of post-apply
+        // readback. The latter must not prevent the initial policy sample.
+        guard fault != .initialReadbackUnavailable,
+              !(fault == .readbackUnavailable && applied != nil) else {
             reviewRequired = true
             throw HardwareError.readbackUnavailable
         }
