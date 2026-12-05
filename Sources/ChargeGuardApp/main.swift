@@ -1,6 +1,7 @@
 import Foundation
 #if os(macOS)
 import AppKit
+import Combine
 import SwiftUI
 import ChargeGuardCore
 import ChargeGuardMonitoring
@@ -28,6 +29,7 @@ func selfCheck() -> Int32 {
 
 struct ShellPanel: View {
     @ObservedObject var model: BatteryPresentationModel
+    @ObservedObject var appearance: MenuBarAppearance
     let quit: () -> Void
 
     private var statusText: String {
@@ -93,6 +95,18 @@ struct ShellPanel: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
+            Picker("選單列圖示", selection: $appearance.preferences.mode) {
+                Text("固定圖示").tag(MenuBarMode.fixed)
+                Text("動態電池").tag(MenuBarMode.dynamic)
+                Text("電池與百分比").tag(MenuBarMode.percentage)
+                Text("電池與剩餘時間").tag(MenuBarMode.remainingTime)
+            }
+            Toggle("彩色狀態", isOn: $appearance.preferences.colored)
+            Toggle("充電／外部電源指示", isOn: $appearance.preferences.powerIndicator)
+            Text("顯示設定僅保留至本次 App 結束。剩餘時間為系統觀測估計值。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
             HStack {
                 Spacer()
                 Button("結束 ChargeGuard", action: quit)
@@ -109,13 +123,15 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem?
     private var popover: NSPopover?
     private let model = BatteryPresentationModel()
+    private let appearance = MenuBarAppearance()
+    private var iconSubscription: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item = status
         let panel = NSPopover()
         panel.behavior = .transient
-        panel.contentViewController = NSHostingController(rootView: ShellPanel(model: model, quit: {
+        panel.contentViewController = NSHostingController(rootView: ShellPanel(model: model, appearance: appearance, quit: {
             NSApplication.shared.terminate(nil)
         }))
         popover = panel
@@ -124,15 +140,36 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             NSApplication.shared.terminate(nil)
             return
         }
-        let image = NSImage(systemSymbolName: "battery.100", accessibilityDescription: "ChargeGuard")
-        image?.isTemplate = true
-        button.image = image
-        if image == nil { button.title = "CG" }
-        button.toolTip = "ChargeGuard — 開發預覽"
-        button.setAccessibilityLabel("ChargeGuard")
+        button.imagePosition = .imageLeft
+        iconSubscription = model.$presentation.combineLatest(appearance.$preferences)
+            .sink { [weak self] value, preferences in
+                self?.renderIcon(MenuBarPresentation.describe(value, preferences: preferences))
+            }
         button.target = self
         button.action = #selector(togglePanel(_:))
         _ = model.start()
+    }
+
+    private func renderIcon(_ descriptor: MenuBarDescriptor) {
+        guard let button = item?.button else { return }
+        let rendered = MenuBarIconRenderer.image(for: descriptor)
+        button.image = rendered
+        var title = rendered == nil ? "CG" : ""
+        if let text = descriptor.text { title += (title.isEmpty ? "" : " ") + text }
+        // The renderer falls back to a text marker if its accessory symbol
+        // cannot be resolved; state is also explicit in the accessibility label.
+        if descriptor.indicator != .none && !MenuBarIconRenderer.hasAccessory(descriptor.indicator) {
+            title += descriptor.indicator == .charging ? " ⚡︎" : " AC"
+        }
+        button.title = title
+        switch descriptor.tone {
+        case .system: button.contentTintColor = nil
+        case .warning: button.contentTintColor = .systemOrange
+        case .charging: button.contentTintColor = .systemGreen
+        }
+        let label = MenuBarIconRenderer.accessibilityLabel(for: descriptor)
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
     }
 
     @objc private func togglePanel(_ sender: Any?) {
@@ -146,6 +183,8 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        iconSubscription?.cancel()
+        iconSubscription = nil
         model.stop()
         popover?.close()
         popover = nil

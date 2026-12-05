@@ -466,3 +466,5 @@ jobs:
           if "$bundle/Contents/MacOS/chargeguard-app" --unknown; then exit 1; fi
       - name: P06 read-only presentation lifecycle regression
         run: swift test --skip-build --filter 'BatteryPresentationModelTests|P05IntegrationTests|MonitorThermalCoordinatorTests|MonitorTests'
+      - name: P06 menu bar descriptor and freshness regression
+        run: swift test --skip-build --filter 'MenuBarPresentationTests|BatteryPresentationModelTests|P05IntegrationTests'
