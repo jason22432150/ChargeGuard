@@ -1,0 +1,19 @@
+# CG-P07-004 — 唯讀監測與休眠喚醒驗收
+前置 CI #63 (47517785178) success; P07-001–003 tooling verified, manual GUI acceptance not performed.
+## Operator protocol
+After CI approval use a clean reviewed checkout on an operator-owned Mac. Run P07-001 collector first and retain its evidence separately. Use normal user, no sudo. Close other ChargeGuard instances to isolate this observation. No automatic power, sleep, charging or notification control. Build the CLI from the reviewed checkout:
+```bash
+swift build --product chargeguard-cli
+```
+This builds the local read-only CLI. Then capture in a new, private local path outside the repository (shell redirection otherwise overwrites; choose a new path):
+```bash
+(umask 077; set -o noclobber; "$(swift build --show-bin-path)/chargeguard-cli" --watch --thermal --interval 15 --count 120 > "$HOME/cg-monitor-trace.jsonl")
+```
+This observes IOPS and registry diagnostic candidates, at startup, power events and reconciliation, up to 120 emitted reports, not a fixed wall duration. Sleep can extend duration; Ctrl-C stops cleanly. Never force discharge, overheat, or close lid while unsafe; save work first. Manually unplug/reconnect only if safe and battery present; compare visible macOS battery state (not independent physical readback). Manually sleep/wake using normal macOS UI where safe; record actions and observed behavior separately. On desktop/VM do not pretend adapter transitions or physical battery exist. Do not share raw trace without reviewing it; contains battery details, observation timestamps and session ID. No automatic upload.
+```bash
+python3 -B scripts/monitor-acceptance.py --expected-commit REVIEWED_FULL_SHA --trace "$HOME/cg-monitor-trace.jsonl"
+```
+Replace REVIEWED_FULL_SHA with exact reviewed 40-character SHA. Validator performs offline JSONL structure checks and emits summary, never launches the app or reads hardware. Declared commit is not cryptographically bound to the trace; use original build evidence, trusted checkout, human notes and digest together. Trace digest is integrity identifier, not signature. Bounded 8 MiB/120 rows/256 KiB per row; complete newline required; rejects mixed sessions, duplicate sequence, time regression, invalid generations, sleep snapshots, ordinary reads asleep, mock source, authority flags and pre-epoch/expired thermal evidence. Supports unmatched wake as observation (not paired sleep acceptance), reports ending asleep, power transitions only within continuous known awake observations, separate absent/unknown/missing diagnostics. Does not infer physical connector or firmware behavior. Counts thermal observations, not independent samples. No claim of real-time freshness between emitted events; actual GUI expiry still manual. Summary omits raw telemetry and session ID. Validation success is structural only, not acceptance or source authenticity.
+## Manual acceptance cases
+MON-001 compare startup SOC and reported source with system UI (or no battery/unknown); MON-002 unplug/replug where safe, record expected vs observed; MON-003 ordinary reconciliation without manual events; MON-004 system sleep event clears snapshot and thermal candidate; MON-005 wake event new generation and no pre-sleep candidate; MON-006 unavailable temperature remains diagnostic-only; MON-007 GUI stale/unknown rendering and exit (P07-003); MON-008 stop via Ctrl-C and verify process ended. Operator records pass/fail/pending/not applicable with reason, machine class, OS build, exact commit, trace digest and redacted notes. No automated physical or GUI pass. Avoid changing system power settings. CI runs synthetic validator cases and two actual runner observations only, no physical sleep or power changes.
+Nine Python tests added; no new XCTest methods. P07-005 performance and long-run observation next. Actual hardware qualification still pending all nine control gates.

@@ -538,3 +538,18 @@ jobs:
           assert r["counts"] == {"pending":20,"pass":0,"fail":0,"notApplicable":0}
           assert not any(r[k] for k in ("operatorAcknowledged","independentlyVerified","physicalMachineVerified","executionAuthorized","releaseAuthorized"))
           PY
+      - name: P07 read-only monitor trace validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/tests -p 'test_monitor_acceptance.py'
+          "$(swift build --show-bin-path)/chargeguard-cli" --watch --thermal --interval 1 --count 2 > "$RUNNER_TEMP/cg-monitor-acceptance.jsonl"
+          python3 -B scripts/monitor-acceptance.py --expected-commit "$GITHUB_SHA" --trace "$RUNNER_TEMP/cg-monitor-acceptance.jsonl" > "$RUNNER_TEMP/cg-monitor-summary.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-monitor-summary.json").read_text())
+          assert r["revision"] == "CG-P07-004-v1" and r["rows"] == 2
+          assert r["structureValidated"] is True and r["qualification"] == "pendingOperatorReview"
+          assert not any(r[k] for k in ("sourceCommitIndependentlyVerified", "physicalMachineVerified", "guiAcceptancePerformed", "physicalPolicyAvailable", "executionAuthorized"))
+          PY
