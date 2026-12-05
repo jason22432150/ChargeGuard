@@ -213,3 +213,35 @@ jobs:
           PY
           if "$cli" --apple-silicon-diagnose --mock; then exit 1; fi
           if "$cli" --hardware --apple-silicon-diagnose; then exit 1; fi
+      - name: P04 Intel read-only diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --intel-diagnose > "$RUNNER_TEMP/cg-intel-diagnostic.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-intel-diagnostic.json").read_text())
+          assert r["schemaVersion"] == 1 and not r["executionAuthorized"]
+          a = r["assessment"]
+          assert a["modelCatalogRevision"] == "CG-P04-006-v1"
+          assert "actualT2Present" not in a and "firmwareVersion" not in a
+          for key in ("smcKeyReadAvailable", "smcWriteAvailable", "physicalMachineVerified", "executionAuthorized"):
+              assert a[key] is False
+          rb = r["readback"]
+          assert rb["kind"] == "readOnly" and not rb["executionAuthorized"]
+          assert rb["snapshot"]["source"] == "ioPowerSources"
+          assert rb["chargingPermission"] == "unknown" and rb["supplyMode"] == "unknown"
+          assert "appliedRequestID" not in rb and "revision" not in rb
+          if a["profile"] == "readOnlyFallback":
+              assert a["chipModelEvidence"] == "unknown" and "smc" not in r
+          else:
+              assert a["compatibility"]["identity"]["architecture"] == "x86_64"
+              assert a["chipModelEvidence"] in ("t2Expected", "nonT2Expected")
+              if "smc" in r:
+                  assert r["smc"]["source"] == "registryDiscovery"
+                  assert not r["smc"]["nativeKeyReadAvailable"]
+          PY
+          if "$cli" --intel-diagnose --mock; then exit 1; fi
+          if "$cli" --apple-silicon-diagnose --intel-diagnose; then exit 1; fi

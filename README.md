@@ -193,3 +193,6 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 - `swift run chargeguard-cli --apple-silicon-diagnose`：Apple Silicon 專用唯讀診斷；其他平台安全 fallback，無原生限制讀寫或 SMC key 存取。
 - [CG-P04-005 Apple Silicon Backend](docs/CG-P04-005-apple-silicon-backend.md)
+
+- `swift run chargeguard-cli --intel-diagnose`：Intel 唯讀診斷，T2/non-T2 精確機型研究分類（非晶片實測），其他環境 fallback。
+- [CG-P04-006 Intel Backend](docs/CG-P04-006-intel-backend.md)
