@@ -522,6 +522,19 @@ jobs:
           python3 -B scripts/package-dev-app.py --expected-commit "$GITHUB_SHA" --verify "$package"
           test -f "$package/ChargeGuard.app/Contents/MacOS/chargeguard-app"
           test -f "$package/manifest.json"
+          # P07-007: inspect existing package, without signing or running it.
+          python3 -B -m unittest discover -s scripts/tests -p 'test_dev_security_audit.py'
+          python3 -B scripts/audit-dev-package.py --expected-commit "$GITHUB_SHA" --package "$package" > "$RUNNER_TEMP/cg-security-audit.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-security-audit.json").read_text())
+          assert r["revision"] == "CG-P07-007-v1" and r["sourceCommit"] == os.environ["GITHUB_SHA"]
+          assert r["developmentPackageIntegrityMatched"] is True
+          assert r["signature"]["signatureObservation"] in ("unsigned", "adHoc")
+          assert len(r["blockers"]) == 10 and r["qualification"] == "pendingOperatorReview"
+          assert not any(r[k] for k in ("distributionSigned", "notarized", "gatekeeperAccepted", "physicalMachineVerified", "releaseAuthorized", "executionAuthorized"))
+          PY
           # No publication or GUI launch. Negative verification against wrong commit.
           if python3 -B scripts/package-dev-app.py --expected-commit 0000000000000000000000000000000000000000 --verify "$package"; then exit 1; fi
           # P07-003: use this verified package, not an additional build or GUI launch.
