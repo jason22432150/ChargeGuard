@@ -474,3 +474,5 @@ jobs:
         run: swift test --skip-build --filter 'AppearancePreferencesTests|MenuBarPresentationTests|BatteryPresentationModelTests'
       - name: P06 isolated policy preference and simulation regression
         run: swift test --skip-build --filter 'PolicyPreviewPreferencesTests|AppearancePreferencesTests|SleepPolicyTests|ThermalPolicyTests|P05IntegrationTests'
+      - name: P06 notification preference and bounded timeline regression
+        run: swift test --skip-build --filter 'NotificationPreviewPreferencesTests|NotificationCoordinatorTests|PolicyPreviewPreferencesTests|P05IntegrationTests'
