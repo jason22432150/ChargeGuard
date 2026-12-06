@@ -1,6 +1,6 @@
 # CG-P08-009 — Fixture Durable Replay Ledger
 
-狀態：R01 規格定義完成（CI #88）；R02 Ledger 核心實作與獨立測試完成（CI #89）；R03 已提交但 CI #90 Unit Tests 驗證失敗；R04 修正測試語法並補跨程序驗證中。
+狀態：R01 規格定義完成（CI #88）；R02 核心完成（CI #89）；R03/R04 曾因測試編譯錯誤未通過（CI #90/#91）；R05 已修正並通過完整 CI #92。Fixture 驗收完成，Production 尚未實作。
 日期：2026-12-06。
 前置任務：CG-P08-008（CI #87，Run ID `47615766936`，Attempt 1，成功）。
 
@@ -85,3 +85,16 @@ Fixture ledger 不等於 production replay defense。正式啟用前仍需 authe
 - 修正 Python subprocess script 的 newline separator：由字面反斜線加 n 改為真正換行，否則 Python 會把整段 script 當成單行而無法正確解析。
 - 移除不必要的 mutable optional ledger 測試變數，避免無效狀態與 warning。
 - 本修訂僅修正測試與驗證程式，不放寬安全檢查。
+
+
+## R05 最終驗收紀錄
+
+- Commit：`4aace3579dfa49ba57a0894864bdd3c217c5eadc`
+- Commit Title：`[CG-P08-009-R05] fix: repair replay ledger regression tests`
+- CI #92｜Run ID `47619665219`｜Attempt 1｜Success
+- Workflow：`CG-P01 macOS read-only CI`，Branch：`main`，Event：`push`。
+- Build、Unit Tests、全部既有 P03–P08 回歸均成功。
+- 專用 `P08 durable fixture replay ledger regression` 成功。
+- 專用 `P08 fixture session advisory ownership lock regression` 成功。
+- CI #90/#91 保留為歷史失敗紀錄，不以後續成功覆寫其狀態。
+- CG-P08-009 fixture/simulation 範圍驗收完成；不代表 production replay defense、XPC peer authentication 或實體控制已完成。
