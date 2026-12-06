@@ -38,8 +38,9 @@
 4. lock file owner、0600 mode、regular-file type 及 link count 驗證。
 5. symlink lock file 拒絕。
 6. hardlink lock file 拒絕。
+7. 啟動獨立 OS process，嘗試取得同一 lock file；確認非阻塞 exclusive lock 被拒絕，證明 cooperating process 間的核心鎖定有效。
 
-CI 在 macOS 15 runner 執行完整 Unit tests 與 P08 fixture ownership lock regression。測試不安裝 Helper、不要求管理員權限、不修改系統設定。
+CI 在 macOS 15 runner 執行完整 Unit tests 與 P08 fixture ownership lock regression。跨程序測試透過 CI 已使用的 Python 3 標準函式庫 `fcntl.flock` 啟動子程序，僅驗證同一 lock file 的 OS advisory lock；不新增產品執行相依套件。測試不安裝 Helper、不要求管理員權限、不修改系統設定。
 
 ## 5. 已知限制
 

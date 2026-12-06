@@ -241,6 +241,46 @@ final class NativeTargetRestorationSessionTests: XCTestCase {
         XCTAssertTrue(second.status().fixtureAdvisoryLockHeld)
     }
 
+    func testFixtureOwnershipLockBlocksIndependentProcess() throws {
+        let root = try fixture()
+        let session = try makeSession(root, self.adapter())
+        let lockURL = root.appendingPathComponent(".native-target-session.lock")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-c", """
+import errno
+import fcntl
+import os
+import sys
+
+fd = os.open(sys.argv[1], os.O_RDWR)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError as error:
+    if error.errno not in (errno.EACCES, errno.EAGAIN):
+        raise
+    print("blocked")
+else:
+    print("acquired")
+    sys.exit(2)
+""", lockURL.path]
+
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+        try process.run()
+        process.waitUntilExit()
+
+        let output = String(decoding: outputPipe.fileHandleForReading.readDataToEndOfFile(),
+                            as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let error = String(decoding: errorPipe.fileHandleForReading.readDataToEndOfFile(),
+                           as: UTF8.self)
+        XCTAssertEqual(process.terminationStatus, 0, error)
+        XCTAssertEqual(output, "blocked")
+        XCTAssertTrue(session.status().fixtureAdvisoryLockHeld)
+    }
+
     func testOwnershipLockFileIsPrivateAndRejectsSymlinkAndHardlink() throws {
         let root = try fixture()
         let active = try makeSession(root, self.adapter())
