@@ -158,7 +158,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 軟體基礎 P05-001～010 CI #49 通過；實體控制未驗收 |
 | CG-P06 | 選單列、設定、在地化 | 軟體基礎 P06-001～010 CI #60 通過；實機 GUI 待驗收 |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 軟體回歸與開發版整合證據 CI #82 通過；GUI 人工與實機驗收仍待完成 |
-| CG-P08 | 原生控制研究與安全閘門 | P08-001～009 fixture/唯讀 regression 通過（含 R07 CI #96）；P08-010 設計 CI #94/#95/#97 通過；P08-011-R01～R03 CI #98～#100 成功，R05 CI #102 修正成功，R06 crash/capacity/semantic regression 待 CI；production 與實機控制仍 denied |
+| CG-P08 | 原生控制研究與安全閘門 | P08-001～009 fixture/唯讀 regression 通過（含 R07 CI #96）；P08-010 設計 CI #94/#95/#97 通過；P08-011 codec/session/writer/durable 四項離線驗收 CI #98/#99/#100/#102/#103 成功，R07 recovery-only query 待 CI；production 與實機控制仍 denied |
 
 ## 研究來源與限制
 
@@ -293,5 +293,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P08-008 Fixture Session OS Advisory Ownership Lock](docs/CG-P08-008-fixture-ownership-lock.md)：以 flock 限制 cooperating fixture sessions；不代表 production XPC lock。
 - [CG-P08-009 Fixture Durable Replay Ledger](docs/CG-P08-009-durable-replay-ledger.md)：R07 owner-level fault latch 與受控故障測試 CI #96 通過，非 production replay defense。
 - [CG-P08-010 Production Authenticated Session & Replay Protocol](docs/CG-P08-010-production-authenticated-session.md)：三項設計 CI #94/#95/#97 通過；非 production security verification。
-- [CG-P08-011 Offline Session Protocol Prototype](docs/CG-P08-011-offline-session-prototype.md)：R01～R03 CI #98～#100 通過；R05 CI #102 修正成功，R06 subprocess crash、durable capacity、semantic validation 待 CI；不接 transport。
+- [CG-P08-011 Offline Session Protocol Prototype](docs/CG-P08-011-offline-session-prototype.md)：R06 真實 subprocess SIGKILL、durable capacity、semantic validation CI #103 通過；R07 recovery-only query 待 CI；不接 transport。
 

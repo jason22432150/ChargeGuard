@@ -335,6 +335,8 @@ jobs:
         run: swift test --skip-build --filter 'OfflineSingleWriterCoordinatorTests|OfflineSessionManagerTests'
       - name: P08 offline durable transaction and recovery regression (mock only)
         run: swift test --skip-build --filter 'OfflineDurableTransactionTests|OfflineSingleWriterCoordinatorTests'
+      - name: P08 offline recovery-only query regression (mock only)
+        run: swift test --skip-build --filter 'OfflineRecoveryQueryTests|OfflineSessionManagerTests|OfflineIPCCodecTests'
       - name: P04 mock charging transaction regression
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression

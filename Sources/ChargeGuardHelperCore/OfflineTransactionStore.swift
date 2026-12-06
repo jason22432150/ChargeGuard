@@ -147,6 +147,25 @@ final class OfflineTransactionStore {
         return envelope.checkpoint
     }
 
+    // Read only, under the coordinator lock. Never trust cached historical
+    // results if the currently visible checkpoint is missing or changed.
+    // The coarse result contains no persisted identifiers or evidence values.
+    func historyResult(for operationID: UUID) throws -> OfflineIPCResult {
+        guard !faultLatched else { throw OfflineWriterError.storageFailure }
+        do {
+            guard try storage.readFile(Self.filename, maximumBytes: Self.maxBytes) == confirmedBytes else {
+                throw OfflineWriterError.storageFailure
+            }
+            guard let entry = record.entries.first(where: { $0.requestID == operationID }) else {
+                return .unavailable
+            }
+            return entry.terminal ? .syntheticHistory : .reviewRequired
+        } catch {
+            faultLatched = true
+            throw OfflineWriterError.storageFailure
+        }
+    }
+
     func append(_ request: OfflineIPCRequest) throws {
         var next = record
         guard next.entries.last?.terminal != false else { throw OfflineWriterError.reviewRequired }

@@ -11,6 +11,14 @@ enum OfflineWriterPhase: String, Codable, Equatable, Sendable {
     case idle, prepared, dispatched, acknowledged, verified, abortedBeforeDispatch, reviewRequired
 }
 
+// Trusted fixture harness capability, not a persisted identity or OS proof.
+// A matching store UUID by itself grants nothing. All entries in one fixture
+// store are owned by its explicitly configured synthetic principal.
+final class OfflineFixtureRecoveryOwner: Sendable {
+    let storeID: UUID
+    init(storeID: UUID) { self.storeID = storeID }
+}
+
 // Object identity is the callback token; no caller-supplied UUID alone can
 // complete a transaction. No native executor, OS or service interface.
 final class OfflineWriterToken: Sendable {
@@ -60,18 +68,25 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
     private var usedIDs = Set<UUID>()
     private var spy = OfflineMockExecutorSpy()
     private let store: OfflineTransactionStore?
+    private let recoveryOwner: OfflineFixtureRecoveryOwner?
     private var storageFault = false
     private var recoveredReview = false
 
     init(simulationAllowed: Bool = false) throws {
         sessions = try OfflineSessionManager(simulationAllowed: simulationAllowed)
         store = nil
+        recoveryOwner = nil
     }
 
     // Explicit fixture provisioning or reopen; never a missing-file fallback.
     init(simulationAllowed: Bool, directory: URL, expectedStoreID: UUID,
-         mode: OfflineStoreMode, faultAt: OfflineWriterPhase? = nil) throws {
+         mode: OfflineStoreMode, faultAt: OfflineWriterPhase? = nil,
+         recoveryOwner: OfflineFixtureRecoveryOwner? = nil) throws {
         sessions = try OfflineSessionManager(simulationAllowed: simulationAllowed)
+        guard recoveryOwner.map({ $0.storeID == expectedStoreID }) ?? true else {
+            throw OfflineSessionError.denied
+        }
+        self.recoveryOwner = recoveryOwner
         let opened = try OfflineTransactionStore(directory: directory,
             expectedStoreID: expectedStoreID, mode: mode, faultAt: faultAt)
         store = opened
@@ -147,6 +162,7 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
     func register(scope: OfflineSessionScope, now: TimeInterval) throws -> OfflineFixtureConnection {
         lock.lock()
         defer { lock.unlock() }
+        guard scope != .recoveryOnly else { throw OfflineSessionError.denied }
         try observe(now)
         return try sessions.register(scope: scope, now: now)
     }
@@ -156,6 +172,53 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
         defer { lock.unlock() }
         try observe(now)
         return try sessions.open(handle, now: now)
+    }
+
+    // Recovery registration is separate from ordinary simulation registration.
+    // A fresh authorized recovery session can obtain a coarse unavailable
+    // response even after an owner storage fault. Shared manager limits apply.
+    func registerRecovery(owner: OfflineFixtureRecoveryOwner, now: TimeInterval) throws
+        -> OfflineFixtureConnection {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let recoveryOwner, recoveryOwner === owner else { throw OfflineSessionError.denied }
+        return try sessions.register(scope: .recoveryOnly, now: now)
+    }
+
+    func openRecovery(_ handle: OfflineFixtureConnection, now: TimeInterval) throws
+        -> OfflineSessionGrant {
+        lock.lock()
+        defer { lock.unlock() }
+        return try sessions.open(handle, now: now, requiredScope: .recoveryOnly)
+    }
+
+    // No observe()/invalidateActive()/persist() in the query path: it must
+    // never write a checkpoint or perform handoff, even during expiry.
+    // Session time checks still revoke expired credentials. A later mutation
+    // entry point handles any active operation invalidation before dispatch.
+    func recoveryQuery(_ data: Data, on handle: OfflineFixtureConnection,
+                       now: TimeInterval) throws -> OfflineIPCReply {
+        lock.lock()
+        defer { lock.unlock() }
+        let reservation = try sessions.reserve(data, on: handle, now: now, requiredScope: .recoveryOnly)
+        guard case .recoveryLookup(let operationID) = reservation.request.command else {
+            try sessions.finish(reservation, on: handle, admitted: false, now: now)
+            throw OfflineWriterError.wrongCommand
+        }
+        // Read-only admissions consume session sequence and ID, never a
+        // durable mutation slot. A lost reply does not permit replay.
+        try sessions.finish(reservation, on: handle, admitted: true, now: now)
+        var result: OfflineIPCResult = .unavailable
+        if !storageFault, let store {
+            do {
+                result = try store.historyResult(for: operationID)
+            } catch {
+                // In-memory fail-closed latch only; no write, repair, replay,
+                // or successful history disclosure from uncertain storage.
+                latchStorageFault()
+            }
+        }
+        return try OfflineIPCReply(for: reservation.request, result: result)
     }
 
     // Admission reserves a global writer AND consumes the request ID and

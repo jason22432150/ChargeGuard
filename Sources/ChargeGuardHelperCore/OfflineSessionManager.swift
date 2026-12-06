@@ -5,7 +5,7 @@ import ChargeGuardIPC
 
 // Internal, offline-only fixture types. A connection is a server-created
 // object identity, not a wire credential, PID, UID or OS authentication result.
-enum OfflineSessionScope: Sendable {
+enum OfflineSessionScope: Equatable, Sendable {
     case statusOnly, simulation, recoveryOnly
 
     func permits(_ command: OfflineIPCCommand) -> Bool {
@@ -148,7 +148,7 @@ final class OfflineSessionManager: @unchecked Sendable {
     }
 
     func open(_ handle: OfflineFixtureConnection, version: Int = 2,
-              now: TimeInterval) throws -> OfflineSessionGrant {
+              now: TimeInterval, requiredScope: OfflineSessionScope? = nil) throws -> OfflineSessionGrant {
         lock.lock()
         defer { lock.unlock() }
         try checkTime(now)
@@ -156,6 +156,7 @@ final class OfflineSessionManager: @unchecked Sendable {
         try rate(key, now: now)
         guard version == OfflineIPCVersion2.version else { throw OfflineIPCError.unsupportedVersion }
         guard var connection = connections[key] else { throw OfflineSessionError.unknownConnection }
+        guard requiredScope.map({ $0 == connection.scope }) ?? true else { throw OfflineSessionError.denied }
         guard !connection.opened else { throw OfflineSessionError.alreadyOpened }
         guard connections.values.filter({ $0.session != nil }).count < Self.maxSessions,
               issuedIDs.count < Self.maxIssued else { throw OfflineSessionError.capacity }
@@ -193,15 +194,16 @@ final class OfflineSessionManager: @unchecked Sendable {
     }
 
     func reserve(_ data: Data, on handle: OfflineFixtureConnection,
-                 now: TimeInterval) throws -> OfflineSessionReservation {
+                 now: TimeInterval, requiredScope: OfflineSessionScope? = nil) throws -> OfflineSessionReservation {
         lock.lock()
         defer { lock.unlock() }
         try checkTime(now)
         let key = ObjectIdentifier(handle)
         try rate(key, now: now)
+        guard var connection = connections[key] else { throw OfflineSessionError.unknownConnection }
+        guard requiredScope.map({ $0 == connection.scope }) ?? true else { throw OfflineSessionError.denied }
         // Rate accounting precedes bounded decoding, including malformed requests.
         let request = try OfflineIPCCodec.decodeRequest(data)
-        guard var connection = connections[key] else { throw OfflineSessionError.unknownConnection }
         guard var session = connection.session else {
             throw connection.opened ? OfflineSessionError.expired : OfflineSessionError.noSession
         }
