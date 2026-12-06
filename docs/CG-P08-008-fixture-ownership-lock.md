@@ -52,3 +52,10 @@ CI 在 macOS 15 runner 執行完整 Unit tests 與 P08 fixture ownership lock re
 ## 6. 驗收結論
 
 CG-P08-008 僅完成 fixture session 的 OS advisory exclusive lock 與檔案安全檢查。它降低意外的多 session 競爭風險，但不解除 production XPC、Helper、firmware、實機驗收及 physical-control gates。
+
+
+## CI 驗收紀錄
+
+- CI #87｜Run ID `47615766936`｜Attempt 1｜成功
+- Commit：`571b4850150e9cf941431a4360e63d3cf5ddc8b7`
+- 驗收包含獨立 OS Process 對同一 lock file 的非阻塞 exclusive lock 測試。

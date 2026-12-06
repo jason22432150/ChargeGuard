@@ -1,0 +1,192 @@
+import Foundation
+import XCTest
+import ChargeGuardIPC
+import ChargeGuardHelperCore
+#if os(macOS)
+import Darwin
+
+final class DurableRequestReplayLedgerTests: XCTestCase {
+    private var host: NativeHostBinding {
+        NativeHostBinding(model: "Mac14,10", architecture: .arm64,
+            osVersion: "27.2.1", osBuild: "26B131",
+            firmwareVersion: "11881.140.96.0.0")!
+    }
+
+    private func fixture() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    func testLedgerRequiresExplicitSimulationOptIn() throws {
+        XCTAssertThrowsError(try DurableRequestReplayLedger(directoryURL: fixture(),
+            hostBinding: host, simulationAllowed: false)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .simulationRequired)
+        }
+    }
+
+    func testAcceptedRequestPersistsAcrossRestartAndRotatesSession() throws {
+        let root = try fixture()
+        let requestID = UUID(uuidString: "12345678-1234-1234-1234-123456789012")!
+        var originalSession: UUID?
+
+        do {
+            let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                        simulationAllowed: true)
+            let receipt = try ledger.admit(requestID: requestID, command: .getStatus, now: 1)
+            XCTAssertEqual(receipt.sequence, 1)
+            originalSession = receipt.sessionID
+            XCTAssertEqual(ledger.status().acceptedCount, 1)
+        }
+
+        do {
+            let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                        simulationAllowed: true)
+            let status = ledger.status()
+            XCTAssertNotEqual(status.sessionID, originalSession)
+            XCTAssertEqual(status.sessionGeneration, 2)
+            XCTAssertEqual(status.lastSequence, 1)
+
+            XCTAssertThrowsError(try ledger.admit(requestID: requestID,
+                command: .getStatus, now: 1)) {
+                XCTAssertEqual($0 as? RequestReplayAdmissionError, .replayedRequest)
+            }
+
+            let next = try ledger.admit(requestID: UUID(), command: .getStatus, now: 2)
+            XCTAssertEqual(next.sessionID, status.sessionID)
+            XCTAssertEqual(next.sequence, 2)
+        }
+    }
+
+    func testOnlyOneLedgerOwnerCanHoldTheFixtureDirectory() throws {
+        let root = try fixture()
+        var first: DurableRequestReplayLedger? = try DurableRequestReplayLedger(
+            directoryURL: root, hostBinding: host, simulationAllowed: true)
+        XCTAssertTrue(first?.status().fixtureAdvisoryLockHeld == true)
+
+        XCTAssertThrowsError(try DurableRequestReplayLedger(
+            directoryURL: root, hostBinding: host, simulationAllowed: true)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .ownerBusy)
+        }
+
+        first = nil
+        let second = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                    simulationAllowed: true)
+        XCTAssertTrue(second.status().fixtureAdvisoryLockHeld)
+    }
+
+    func testHostMismatchAndCorruptCheckpointFailClosed() throws {
+        let hostRoot = try fixture()
+        var original: DurableRequestReplayLedger? = try DurableRequestReplayLedger(
+            directoryURL: hostRoot, hostBinding: host, simulationAllowed: true)
+        original = nil
+        let otherHost = NativeHostBinding(model: "Mac14,10", architecture: .arm64,
+            osVersion: "27.2.1", osBuild: "26B132",
+            firmwareVersion: "11881.140.96.0.0")!
+        XCTAssertThrowsError(try DurableRequestReplayLedger(directoryURL: hostRoot,
+            hostBinding: otherHost, simulationAllowed: true)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .hostMismatch)
+        }
+
+        let corruptRoot = try fixture()
+        var ledger: DurableRequestReplayLedger? = try DurableRequestReplayLedger(
+            directoryURL: corruptRoot, hostBinding: host, simulationAllowed: true)
+        _ = try ledger?.admit(requestID: UUID(), command: .getStatus, now: 1)
+        ledger = nil
+        let checkpoint = corruptRoot.appendingPathComponent("request-replay-ledger.json")
+        try Data([0x7b, 0x7d]).write(to: checkpoint)
+        XCTAssertEqual(chmod(checkpoint.path, mode_t(0o600)), 0)
+        XCTAssertThrowsError(try DurableRequestReplayLedger(directoryURL: corruptRoot,
+            hostBinding: host, simulationAllowed: true)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .storageFailure)
+        }
+    }
+
+    func testCapacityDoesNotEvictPreviouslyAcceptedRequestIDs() throws {
+        let root = try fixture()
+        let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                    simulationAllowed: true)
+        var firstID: UUID?
+        for index in 0..<DurableRequestReplayLedger.maximumEntries {
+            let id = UUID()
+            if index == 0 { firstID = id }
+            _ = try ledger.admit(requestID: id, command: .getStatus, now: Double(index))
+        }
+        XCTAssertEqual(ledger.status().acceptedCount, DurableRequestReplayLedger.maximumEntries)
+        XCTAssertThrowsError(try ledger.admit(requestID: UUID(), command: .getStatus, now: 300)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .capacityExceeded)
+        }
+        XCTAssertThrowsError(try ledger.admit(requestID: try XCTUnwrap(firstID),
+            command: .getStatus, now: 301)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .replayedRequest)
+        }
+    }
+
+    func testClockRegressionLatchesLedgerClosed() throws {
+        let root = try fixture()
+        let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                    simulationAllowed: true)
+        _ = try ledger.admit(requestID: UUID(), command: .getStatus, now: 10)
+        XCTAssertThrowsError(try ledger.admit(requestID: UUID(), command: .getStatus, now: 9)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .invalidClock)
+        }
+        XCTAssertThrowsError(try ledger.admit(requestID: UUID(), command: .getStatus, now: 11)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .invalidClock)
+        }
+    }
+
+    func testLockRejectsSymlinkAndHardlink() throws {
+        let symlinkRoot = try fixture()
+        let symlinkTarget = symlinkRoot.appendingPathComponent("target")
+        XCTAssertTrue(FileManager.default.createFile(atPath: symlinkTarget.path, contents: Data(),
+            attributes: [.posixPermissions: 0o600]))
+        let symlinkLock = symlinkRoot.appendingPathComponent(".request-replay-ledger.lock")
+        try FileManager.default.createSymbolicLink(at: symlinkLock, withDestinationURL: symlinkTarget)
+        XCTAssertThrowsError(try DurableRequestReplayLedger(directoryURL: symlinkRoot,
+            hostBinding: host, simulationAllowed: true)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .storageFailure)
+        }
+
+        let hardlinkRoot = try fixture()
+        let hardlinkTarget = hardlinkRoot.appendingPathComponent("target")
+        XCTAssertTrue(FileManager.default.createFile(atPath: hardlinkTarget.path, contents: Data(),
+            attributes: [.posixPermissions: 0o600]))
+        let hardlinkLock = hardlinkRoot.appendingPathComponent(".request-replay-ledger.lock")
+        XCTAssertEqual(link(hardlinkTarget.path, hardlinkLock.path), 0)
+        XCTAssertThrowsError(try DurableRequestReplayLedger(directoryURL: hardlinkRoot,
+            hostBinding: host, simulationAllowed: true)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .storageFailure)
+        }
+    }
+
+    func testLedgerFileIsPrivateAndContainsNoUserOrBatteryIdentifiers() throws {
+        let root = try fixture()
+        let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                    simulationAllowed: true)
+        _ = try ledger.admit(requestID: UUID(), command: .getStatus, now: 1)
+        let checkpoint = root.appendingPathComponent("request-replay-ledger.json")
+        let lockFile = root.appendingPathComponent(".request-replay-ledger.lock")
+        var lockInfo = stat()
+        var checkpointInfo = stat()
+        XCTAssertEqual(lstat(lockFile.path, &lockInfo), 0)
+        XCTAssertEqual(lstat(checkpoint.path, &checkpointInfo), 0)
+        for info in [lockInfo, checkpointInfo] {
+            XCTAssertEqual(info.st_uid, geteuid())
+            XCTAssertEqual(info.st_nlink, 1)
+            XCTAssertEqual(info.st_mode & 0o7777, mode_t(0o600))
+        }
+
+        let json = String(decoding: try Data(contentsOf: checkpoint), as: UTF8.self)
+        XCTAssertFalse(json.contains("serialNumber"))
+        XCTAssertFalse(json.contains("hardwareUUID"))
+        XCTAssertFalse(json.contains("effectiveUID"))
+        XCTAssertFalse(json.contains("processID"))
+        XCTAssertFalse(json.contains("batteryPercent"))
+        XCTAssertFalse(json.contains("chargePercent"))
+        XCTAssertFalse(ledger.status().executionAuthorized)
+        XCTAssertFalse(ledger.status().productionAvailable)
+    }
+}
+#endif

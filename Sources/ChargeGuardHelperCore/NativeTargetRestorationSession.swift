@@ -1,7 +1,6 @@
 #if os(macOS)
 import Foundation
 import CryptoKit
-import Darwin
 
 public enum NativeTargetSessionPhase: String, Codable, Sendable {
     case captured
@@ -254,67 +253,24 @@ private enum NativeTargetSessionCodec {
     }
 }
 
-// Kernel-managed advisory lock for cooperating fixture sessions. This is not
-// the production root-owned Helper lock or an authenticated XPC boundary.
+// The shared fixture lock coordinates cooperating sessions only.
 private final class NativeTargetSessionOwnershipLock {
-    private static let filename = ".native-target-session.lock"
-    private let descriptor: Int32
+    private let lock: FixtureDirectoryAdvisoryLock
 
     init(directoryURL: URL) throws {
-        guard directoryURL.isFileURL else { throw NativeTargetSessionError.storageFailure }
-        let directory = Darwin.open(directoryURL.path,
-            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard directory >= 0 else { throw NativeTargetSessionError.storageFailure }
-        defer { Darwin.close(directory) }
-
-        var directoryInfo = stat()
-        guard fstat(directory, &directoryInfo) == 0,
-              directoryInfo.st_uid == geteuid(),
-              (directoryInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
-              (directoryInfo.st_mode & 0o7777) == 0o700 else {
+        let acquired: FixtureDirectoryAdvisoryLock
+        do {
+            acquired = try FixtureDirectoryAdvisoryLock(
+                directoryURL: directoryURL, filename: ".native-target-session.lock")
+        } catch FixtureDirectoryLockError.ownerBusy {
+            throw NativeTargetSessionError.ownerBusy
+        } catch {
             throw NativeTargetSessionError.storageFailure
         }
-
-        var fd = openat(directory, Self.filename,
-            O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-        let created = fd >= 0
-        if fd < 0 && errno == EEXIST {
-            fd = openat(directory, Self.filename, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard fd >= 0 else { throw NativeTargetSessionError.storageFailure }
-
-        if created && fchmod(fd, mode_t(0o600)) != 0 {
-            Darwin.close(fd)
-            throw NativeTargetSessionError.storageFailure
-        }
-
-        var fileInfo = stat()
-        guard fstat(fd, &fileInfo) == 0,
-              (fileInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              fileInfo.st_uid == geteuid(),
-              (fileInfo.st_mode & 0o7777) == 0o600,
-              fileInfo.st_nlink == 1 else {
-            Darwin.close(fd)
-            throw NativeTargetSessionError.storageFailure
-        }
-
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            let failure = errno
-            Darwin.close(fd)
-            if failure == EWOULDBLOCK || failure == EAGAIN {
-                throw NativeTargetSessionError.ownerBusy
-            }
-            throw NativeTargetSessionError.storageFailure
-        }
-        descriptor = fd
+        lock = acquired
     }
 
-    var isHeld: Bool { descriptor >= 0 }
-
-    deinit {
-        _ = flock(descriptor, LOCK_UN)
-        Darwin.close(descriptor)
-    }
+    var isHeld: Bool { lock.isHeld }
 }
 
 private final class NativeTargetSessionStore {
