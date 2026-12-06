@@ -327,6 +327,8 @@ jobs:
         run: swift test --skip-build --filter 'NativeTargetRestorationSessionTests'
       - name: P08 durable fixture replay ledger regression
         run: swift test --skip-build --filter 'DurableRequestReplayLedgerTests'
+      - name: P08 offline IPC v2 codec and v1 isolation
+        run: swift test --skip-build --filter 'OfflineIPCCodecTests|IPCContractTests'
       - name: P04 mock charging transaction regression
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression

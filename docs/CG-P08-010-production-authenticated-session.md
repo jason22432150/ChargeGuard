@@ -1,7 +1,7 @@
 # CG-P08-010 — Production Authenticated Session & Replay Protocol Design
 
 日期：2026-12-06。
-狀態：R01 協定與威脅模型設計通過 CI #94（Run ID `47621509238` / Attempt 1 / Success，Commit `de5e98758261b9aaf8849db4cb0990189f770b27`）；R02 狀態轉移與故障矩陣通過 CI #95（Run ID `47630082084` / Attempt 1 / Success，Commit `29391601f2f1907ff4cc2d06b1d8bad1da216c0f`）；R03 安全審查與實作驗收規格已提交，待 CI；P08-009-R07 已通過 CI #96（Run ID `47630732249`，Attempt 1，Success）。
+狀態：R01 協定與威脅模型設計通過 CI #94（Run ID `47621509238` / Attempt 1 / Success，Commit `de5e98758261b9aaf8849db4cb0990189f770b27`）；R02 狀態轉移與故障矩陣通過 CI #95（Run ID `47630082084` / Attempt 1 / Success，Commit `29391601f2f1907ff4cc2d06b1d8bad1da216c0f`）；R03 安全審查與實作驗收規格通過 CI #97（Run ID `47631811797` / Attempt 1 / Success，Commit `e5f924e49999bd9347ca2ac7de673db3a528590f`）；P08-009-R07 已通過 CI #96（Run ID `47630732249`，Attempt 1，Success）。
 P08-009-R06 結案文件通過 CI #93 / Run ID `47620562685` / Attempt 1 / Success，Commit `dc5f7f6326a626b7473735018931fbe5bc0efdeb`。
 前置任務：CG-P08-009-R05，Commit `4aace3579dfa49ba57a0894864bdd3c217c5eadc`，CI #92 / Run ID `47619665219` / Attempt 1 / Success。
 
@@ -338,3 +338,8 @@ ReviewRequired/verified 均為歷史交易結果；未解決 journal 不得因�
 ### 10.7 下一任務（候選交接，不是 production 授權）
 
 CG-P08-011 — Offline Session Protocol Prototype。按既有 SwiftPM 架構，先新增獨立純資料 v2 envelope codec 與 golden/negative vectors，保持 v1 decoder、現有 app/CLI、anonymous XPC 及所有 production flags 不變；不接實體 transport，不要求 root，不新增第三方 dependency。R01 實作僅覆蓋 S01 的離線部分，後續再分離 mock session/coordinator 與 transaction 測試；若需重大架構或 wire contract 變更先取得同意。P08-010 本身只完成設計文件的三項驗收，R03 CI 尚待確認，不能標為 production security verified。
+
+
+## R03 設計結案
+
+CI #97 / Run ID `47631811797` / Attempt 1 / Success；57 steps success。P08-010 三項設計文件已驗收，不代表 S01–S10 正式安全 gate 已通過。接續 [CG-P08-011](CG-P08-011-offline-session-prototype.md) 離線原型。
