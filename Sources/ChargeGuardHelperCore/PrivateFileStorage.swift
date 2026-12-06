@@ -59,7 +59,8 @@ internal final class PrivateFileStorage {
         return result
     }
 
-    func atomicWrite(_ data: Data, name: String) throws {
+    func atomicWrite(_ data: Data, name: String,
+                     simulateDirectorySyncFailure: Bool = false) throws {
         let temporary = ".cg-" + UUID().uuidString + ".tmp"
         let fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
         guard fd >= 0 else { throw SettingsStoreError.ioFailure }
@@ -86,6 +87,9 @@ internal final class PrivateFileStorage {
         renamed = true
         // Rename already happened. Report uncertainty rather than falsely
         // claiming the previous version is still present.
+        // Internal fixture fault injection can only cause failure, never
+        // bypass a required sync and report success. Default is real fsync.
+        guard !simulateDirectorySyncFailure else { throw SettingsStoreError.commitUncertain }
         guard fsync(directory) == 0 else { throw SettingsStoreError.commitUncertain }
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import ChargeGuardIPC
-import ChargeGuardHelperCore
+@testable import ChargeGuardHelperCore
 #if os(macOS)
 import Darwin
 
@@ -108,6 +108,140 @@ final class DurableRequestReplayLedgerTests: XCTestCase {
         XCTAssertEqual(unavailableCount, 2)
     }
 
+
+    func testOwnerLatchesActualRenameFailureAcrossGatesAndDirectAdmission() throws {
+        let root = try fixture()
+        let checkpoint = root.appendingPathComponent("request-replay-ledger.json")
+        let backup = root.appendingPathComponent("saved-checkpoint.json")
+        let firstID = UUID()
+        do {
+            let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                        simulationAllowed: true)
+            _ = try ledger.admit(requestID: firstID, command: .getStatus, now: 1)
+            let originalBytes = try Data(contentsOf: checkpoint)
+            XCTAssertFalse(ledger.status().storageFaultLatched)
+
+            // A real rename of a regular file over a directory must fail.
+            // This only modifies this test's private temporary fixture.
+            try FileManager.default.moveItem(at: checkpoint, to: backup)
+            try FileManager.default.createDirectory(at: checkpoint, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            let gateA = RequestSecurityGate(service: HelperService(mode: .simulation),
+                host: peer, clock: { 2 }, replayAdmission: ledger)
+            let failed = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
+            XCTAssertEqual(gateA.handle(failed, peer: peer).error, .internalError)
+            XCTAssertTrue(ledger.status().storageFaultLatched)
+            XCTAssertEqual(ledger.status().lastSequence, 1)
+            XCTAssertEqual(ledger.status().acceptedCount, 1)
+            XCTAssertFalse(gateA.auditSnapshot().contains { $0.event == .accepted })
+
+            // Remove the obstruction; the owner must remain faulted even
+            // though subsequent writes could otherwise succeed.
+            try FileManager.default.removeItem(at: checkpoint)
+            try FileManager.default.moveItem(at: backup, to: checkpoint)
+            let gateB = RequestSecurityGate(service: HelperService(mode: .simulation),
+                host: peer, clock: { 3 }, replayAdmission: ledger)
+            let fresh = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
+            XCTAssertEqual(gateB.handle(fresh, peer: peer).error, .internalError)
+            XCTAssertFalse(gateB.auditSnapshot().contains { $0.event == .accepted })
+            XCTAssertTrue(gateB.auditSnapshot().contains { $0.event == .replayLedgerUnavailable })
+            XCTAssertThrowsError(try ledger.admit(requestID: UUID(), command: .getStatus, now: 4)) {
+                XCTAssertEqual($0 as? RequestReplayAdmissionError, .storageFailure)
+            }
+            XCTAssertEqual(try Data(contentsOf: checkpoint), originalBytes)
+            XCTAssertEqual(ledger.status().lastSequence, 1)
+            XCTAssertTrue(ledger.status().fixtureAdvisoryLockHeld)
+            XCTAssertFalse(ledger.status().executionAuthorized)
+            XCTAssertThrowsError(try DurableRequestReplayLedger(directoryURL: root,
+                hostBinding: host, simulationAllowed: true)) {
+                XCTAssertEqual($0 as? RequestReplayAdmissionError, .ownerBusy)
+            }
+        }
+
+        // A new fixture owner validates the surviving checkpoint. This does
+        // not imply production recovery or proof against a stale backup.
+        let reopened = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                      simulationAllowed: true)
+        XCTAssertFalse(reopened.status().storageFaultLatched)
+        XCTAssertEqual(reopened.status().lastSequence, 1)
+        XCTAssertEqual(reopened.status().sessionGeneration, 2)
+        XCTAssertThrowsError(try reopened.admit(requestID: firstID, command: .getStatus, now: 1)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .replayedRequest)
+        }
+        XCTAssertEqual(try reopened.admit(requestID: UUID(), command: .getStatus, now: 2).sequence, 2)
+    }
+
+    func testUncertainCommitAfterRenameCannotBeOverwrittenByFaultedOwner() throws {
+        let root = try fixture()
+        let checkpoint = root.appendingPathComponent("request-replay-ledger.json")
+        let uncertainID = UUID()
+        do {
+            let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                simulationAllowed: true, simulateAdmissionDirectorySyncFailure: true)
+            let before = try Data(contentsOf: checkpoint)
+            let gateA = RequestSecurityGate(service: HelperService(mode: .simulation),
+                host: peer, clock: { 1 }, replayAdmission: ledger)
+            let request = try IPCRequestCodec.encode(IPCRequest(requestID: uncertainID, command: .getStatus))
+            XCTAssertEqual(gateA.handle(request, peer: peer).error, .internalError)
+            XCTAssertFalse(gateA.auditSnapshot().contains { $0.event == .accepted })
+            XCTAssertTrue(ledger.status().storageFaultLatched)
+            XCTAssertEqual(ledger.status().lastSequence, 0)
+            XCTAssertEqual(ledger.status().acceptedCount, 0)
+
+            // Actual rename completed before the injected directory-sync
+            // failure. No receipt, but a new checkpoint is visible on disk.
+            let uncertainBytes = try Data(contentsOf: checkpoint)
+            XCTAssertNotEqual(uncertainBytes, before)
+            let gateB = RequestSecurityGate(service: HelperService(mode: .simulation),
+                host: peer, clock: { 2 }, replayAdmission: ledger)
+            let fresh = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
+            XCTAssertEqual(gateB.handle(fresh, peer: peer).error, .internalError)
+            XCTAssertFalse(gateB.auditSnapshot().contains { $0.event == .accepted })
+            XCTAssertThrowsError(try ledger.admit(requestID: UUID(), command: .getStatus, now: 3)) {
+                XCTAssertEqual($0 as? RequestReplayAdmissionError, .storageFailure)
+            }
+            XCTAssertEqual(try Data(contentsOf: checkpoint), uncertainBytes)
+            XCTAssertEqual(ledger.status().lastSequence, 0)
+        }
+
+        // In this controlled no-power-loss test the renamed checkpoint
+        // survives. The new owner must conservatively consume that ID.
+        let reopened = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                      simulationAllowed: true)
+        XCTAssertEqual(reopened.status().lastSequence, 1)
+        XCTAssertEqual(reopened.status().acceptedCount, 1)
+        XCTAssertEqual(reopened.status().sessionGeneration, 2)
+        XCTAssertFalse(reopened.status().storageFaultLatched)
+        XCTAssertThrowsError(try reopened.admit(requestID: uncertainID, command: .getStatus, now: 1)) {
+            XCTAssertEqual($0 as? RequestReplayAdmissionError, .replayedRequest)
+        }
+        XCTAssertEqual(try reopened.admit(requestID: UUID(), command: .getStatus, now: 2).sequence, 2)
+        XCTAssertFalse(reopened.status().productionAvailable)
+    }
+
+    func testUnsupportedSchemaAndOversizedCheckpointFailClosed() throws {
+        let root = try fixture()
+        do {
+            _ = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                               simulationAllowed: true)
+        }
+        let checkpoint = root.appendingPathComponent("request-replay-ledger.json")
+        let canonical = String(decoding: try Data(contentsOf: checkpoint), as: UTF8.self)
+        let unsupported = canonical.replacingOccurrences(of: "\"schemaVersion\":1",
+                                                         with: "\"schemaVersion\":2")
+        XCTAssertNotEqual(unsupported, canonical)
+        let invalidPayloads = [Data(unsupported.utf8), Data(repeating: 0x20, count: 256 * 1024 + 1)]
+        for payload in invalidPayloads {
+            try payload.write(to: checkpoint)
+            XCTAssertEqual(chmod(checkpoint.path, mode_t(0o600)), 0)
+            XCTAssertThrowsError(try DurableRequestReplayLedger(directoryURL: root,
+                hostBinding: host, simulationAllowed: true)) {
+                XCTAssertEqual($0 as? RequestReplayAdmissionError, .storageFailure)
+            }
+            XCTAssertEqual(try Data(contentsOf: checkpoint), payload)
+        }
+    }
+
     func testLedgerOwnershipLockBlocksIndependentProcess() throws {
         let root = try fixture()
         let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
@@ -202,6 +336,8 @@ final class DurableRequestReplayLedgerTests: XCTestCase {
             _ = try ledger.admit(requestID: id, command: .getStatus, now: Double(index))
         }
         XCTAssertEqual(ledger.status().acceptedCount, DurableRequestReplayLedger.maximumEntries)
+        let checkpoint = root.appendingPathComponent("request-replay-ledger.json")
+        XCTAssertLessThanOrEqual(try Data(contentsOf: checkpoint).count, 256 * 1024)
         XCTAssertThrowsError(try ledger.admit(requestID: UUID(), command: .getStatus, now: 300)) {
             XCTAssertEqual($0 as? RequestReplayAdmissionError, .capacityExceeded)
         }

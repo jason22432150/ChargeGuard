@@ -1,7 +1,7 @@
 # CG-P08-010 — Production Authenticated Session & Replay Protocol Design
 
 日期：2026-12-06。
-狀態：R01 協定與威脅模型設計通過 CI #94（Run ID `47621509238` / Attempt 1 / Success，Commit `de5e98758261b9aaf8849db4cb0990189f770b27`）；R02 狀態轉移與故障矩陣已提交，待 CI；R03 安全審查待完成。
+狀態：R01 協定與威脅模型設計通過 CI #94（Run ID `47621509238` / Attempt 1 / Success，Commit `de5e98758261b9aaf8849db4cb0990189f770b27`）；R02 狀態轉移與故障矩陣通過 CI #95（Run ID `47630082084` / Attempt 1 / Success，Commit `29391601f2f1907ff4cc2d06b1d8bad1da216c0f`）；R03 安全審查待 P08-009-R07 CI 驗證後接續。
 P08-009-R06 結案文件通過 CI #93 / Run ID `47620562685` / Attempt 1 / Success，Commit `dc5f7f6326a626b7473735018931fbe5bc0efdeb`。
 前置任務：CG-P08-009-R05，Commit `4aace3579dfa49ba57a0894864bdd3c217c5eadc`，CI #92 / Run ID `47619665219` / Attempt 1 / Success。
 
@@ -243,3 +243,8 @@ Storage uncertainty 即使當前檔案可讀也不能直接解除 latch。新 pr
 ### 9.7 交接與驗收
 
 R02 文件驗收：五類狀態/權威分離（daemon、session、operation、restoration，以及獨立 physical authorization）、revocation 線性化邊界、B/C/D/E crash matrix、storage uncertain 與跨檔案一致性、recovery query 與復原限制均已定義。CI 只執行既有 regression，不能驗證未實作的狀態機。下一步先處理 CG-P08-009-R07 fixture owner storage fault latch；其後 CG-P08-010-R03 安全審查與未決決策。Storage engine、journal schema、正式 signing identity、retention/compaction、monotonic source 與真機控制仍未核准。
+
+
+## R07 fixture 修正接續
+
+CG-P08-009-R07 已提交 owner-level storage fault latch 與 pre-rename/controlled post-rename regression；待 CI 確認。此修訂不完成 production persistent fault/recovery、真實 fsync failure、power-loss 或跨檔案 transaction。R02 文件 CI #95 已成功；R03 仍待完成。

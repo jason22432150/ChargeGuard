@@ -10,6 +10,9 @@ public struct RequestReplayLedgerStatus: Encodable, Sendable {
     public let lastSequence: UInt64
     public let acceptedCount: Int
     public let fixtureAdvisoryLockHeld: Bool
+    // If true, counts describe the last confirmed in-memory checkpoint only.
+    // The disk may contain a newer record after an uncertain commit.
+    public let storageFaultLatched: Bool
     public let simulationOnly = true
     public let productionAvailable = false
     public let physicalMachineVerified = false
@@ -55,8 +58,12 @@ private enum RequestReplayLedgerCodec {
 
     static func encode(_ record: RequestReplayLedgerRecord) throws -> Data {
         guard valid(record) else { throw RequestReplayAdmissionError.storageFailure }
-        return try encoder().encode(Envelope(schemaVersion: 1, record: record,
-                                             checksum: checksum(record)))
+        let data = try encoder().encode(Envelope(schemaVersion: 1, record: record,
+                                                 checksum: checksum(record)))
+        guard data.count <= maximumBytes else {
+            throw RequestReplayAdmissionError.storageFailure
+        }
+        return data
     }
 
     static func decode(_ data: Data) throws -> RequestReplayLedgerRecord {
@@ -133,9 +140,11 @@ private final class RequestReplayLedgerStore {
         }
     }
 
-    func save(_ record: RequestReplayLedgerRecord) throws {
+    func save(_ record: RequestReplayLedgerRecord,
+              simulateDirectorySyncFailure: Bool = false) throws {
         do {
-            try storage.atomicWrite(RequestReplayLedgerCodec.encode(record), name: Self.filename)
+            try storage.atomicWrite(RequestReplayLedgerCodec.encode(record), name: Self.filename,
+                                    simulateDirectorySyncFailure: simulateDirectorySyncFailure)
         } catch {
             throw RequestReplayAdmissionError.storageFailure
         }
@@ -153,9 +162,21 @@ public final class DurableRequestReplayLedger: RequestReplayAdmission, @unchecke
     private var record: RequestReplayLedgerRecord
     private var lastNow: TimeInterval?
     private var clockFault = false
+    private var storageFault = false
+    private let simulateAdmissionDirectorySyncFailure: Bool
 
-    public init(directoryURL: URL, hostBinding: NativeHostBinding,
-                simulationAllowed: Bool = false) throws {
+    public convenience init(directoryURL: URL, hostBinding: NativeHostBinding,
+                            simulationAllowed: Bool = false) throws {
+        try self.init(directoryURL: directoryURL, hostBinding: hostBinding,
+                      simulationAllowed: simulationAllowed,
+                      simulateAdmissionDirectorySyncFailure: false)
+    }
+
+    // Internal fixture-test seam: only admission, never initialization, can
+    // inject an uncertain commit after the actual rename. No IPC control.
+    internal init(directoryURL: URL, hostBinding: NativeHostBinding,
+                  simulationAllowed: Bool,
+                  simulateAdmissionDirectorySyncFailure: Bool) throws {
         guard simulationAllowed else {
             throw RequestReplayAdmissionError.simulationRequired
         }
@@ -207,6 +228,7 @@ public final class DurableRequestReplayLedger: RequestReplayAdmission, @unchecke
         ownershipLock = acquiredLock
         store = openedStore
         self.simulationAllowed = simulationAllowed
+        self.simulateAdmissionDirectorySyncFailure = simulateAdmissionDirectorySyncFailure
         record = nextRecord
     }
 
@@ -216,7 +238,8 @@ public final class DurableRequestReplayLedger: RequestReplayAdmission, @unchecke
         return .init(ledgerID: record.ledgerID, sessionID: record.sessionID,
                      sessionGeneration: record.sessionGeneration,
                      lastSequence: record.lastSequence, acceptedCount: record.entries.count,
-                     fixtureAdvisoryLockHeld: ownershipLock.isHeld)
+                     fixtureAdvisoryLockHeld: ownershipLock.isHeld,
+                     storageFaultLatched: storageFault)
     }
 
     public func admit(requestID: UUID, command: IPCCommand,
@@ -226,6 +249,11 @@ public final class DurableRequestReplayLedger: RequestReplayAdmission, @unchecke
 
         guard simulationAllowed else {
             throw RequestReplayAdmissionError.simulationRequired
+        }
+        // Latch at the shared owner, not just at a caller's security gate.
+        // Even a new gate or direct caller cannot overwrite uncertain state.
+        guard !storageFault else {
+            throw RequestReplayAdmissionError.storageFailure
         }
         guard !clockFault, now.isFinite, now >= 0, lastNow.map({ now >= $0 }) ?? true else {
             clockFault = true
@@ -250,7 +278,13 @@ public final class DurableRequestReplayLedger: RequestReplayAdmission, @unchecke
         next.lastSequence = sequence
 
         // Durable checkpoint first; consumers may dispatch only after this succeeds.
-        try store.save(next)
+        do {
+            try store.save(next,
+                           simulateDirectorySyncFailure: simulateAdmissionDirectorySyncFailure)
+        } catch {
+            storageFault = true
+            throw RequestReplayAdmissionError.storageFailure
+        }
         record = next
         return RequestReplayReceipt(sessionID: record.sessionID, sequence: sequence)
     }
