@@ -277,3 +277,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P07-009 開發版安全移除與偏好復原](docs/CG-P07-009-recovery.md)
 
 - [CG-P07-010 唯讀開發版整合驗收與後續交接](docs/CG-P07-010-dev-acceptance.md)
+
+- [CG-P08-001 原生硬體控制技術研究](docs/CG-P08-001-native-control-research.md)
