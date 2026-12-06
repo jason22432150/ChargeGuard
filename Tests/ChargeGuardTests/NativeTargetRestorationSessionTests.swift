@@ -1,0 +1,237 @@
+import Foundation
+import XCTest
+@testable import ChargeGuardHelperCore
+
+#if os(macOS)
+final class NativeTargetRestorationSessionTests: XCTestCase {
+    private func fixture() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    private var host: NativeHostBinding {
+        NativeHostBinding(model: "Mac14,10", architecture: .arm64, osVersion: "27.2.1",
+            osBuild: "26B131", firmwareVersion: "11881.140.96.0.0")!
+    }
+
+    private var original: NativeLimitPreferenceState {
+        NativeLimitPreferenceState(featureEnabled: true, targetPercent: 90)!
+    }
+
+    private var target: NativeLimitPreferenceState {
+        NativeLimitPreferenceState(featureEnabled: true, targetPercent: 80)!
+    }
+
+    private func adapter(_ state: NativeLimitPreferenceState? = nil,
+                         fault: MockNativeTargetFault = .none) -> MockNativeTargetAdapter {
+        MockNativeTargetAdapter(host: host, initialState: state ?? original,
+                                simulationAllowed: true, fault: fault)
+    }
+
+    private func session(_ root: URL, _ adapter: MockNativeTargetAdapter,
+                         simulation: Bool = true) throws -> NativeTargetRestorationSession {
+        try NativeTargetRestorationSession(directoryURL: root, adapter: adapter,
+                                           simulationAllowed: simulation)
+    }
+
+    private func apply(_ session: NativeTargetRestorationSession) throws {
+        _ = try session.capture(host: host, now: 0)
+        _ = try session.prepareRegistration(targetState: target, host: host, now: 1)
+        _ = try session.registerPrepared(now: 2)
+        _ = try session.confirmRegistration(now: 3)
+    }
+
+    func testProductionExecutionIsDeniedWithoutSimulationOptIn() throws {
+        let adapter = self.adapter()
+        let session = try session(fixture(), adapter, simulation: false)
+        XCTAssertThrowsError(try session.capture(host: host, now: 0)) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .simulationRequired)
+        }
+        let status = session.status()
+        XCTAssertTrue(status.simulationOnly)
+        XCTAssertFalse(status.crossProcessOwnershipEnforced)
+        XCTAssertFalse(status.productionAdapterAvailable)
+        XCTAssertFalse(status.physicalMachineVerified)
+        XCTAssertFalse(status.executionAuthorized)
+    }
+
+    func testIntegratedRegistrationIndependentReadbackAndExactRestore() throws {
+        let root = try fixture()
+        let adapter = self.adapter()
+        let session = try session(root, adapter)
+
+        let snapshot = try session.capture(host: host, now: 0)
+        XCTAssertEqual(session.status().record?.snapshotID, snapshot.id)
+        XCTAssertEqual(session.status().record?.phase, .captured)
+
+        _ = try session.prepareRegistration(targetState: target, host: host, now: 1)
+        let registrationAck = try session.registerPrepared(now: 2)
+        XCTAssertEqual(registrationAck.operation, .registerTarget)
+        XCTAssertEqual(registrationAck.sequence, 1)
+        XCTAssertEqual(session.status().record?.phase, .registrationAcknowledged)
+        XCTAssertEqual(session.status().record?.acknowledgement?.sequence, 1)
+
+        let applied = try session.confirmRegistration(now: 3)
+        XCTAssertEqual(applied.phase, .applied)
+        XCTAssertEqual(applied.lastReadbackSequence, registrationAck.sequence)
+        _ = try session.observeCurrent(now: 4)
+
+        _ = try session.prepareRestore(now: 5)
+        let restoreAck = try session.restorePrepared(now: 6)
+        XCTAssertEqual(restoreAck.operation, .restoreOriginalTarget)
+        XCTAssertEqual(restoreAck.sequence, 2)
+        let restored = try session.confirmRestore(now: 7)
+        XCTAssertEqual(restored.phase, .restored)
+        XCTAssertEqual(restored.lastReadbackSequence, restoreAck.sequence)
+        XCTAssertFalse(session.status().reviewRequired)
+
+        let finalReadback = try adapter.readTarget(host: host, now: 8)
+        XCTAssertEqual(finalReadback.preferenceState, original)
+        XCTAssertEqual(finalReadback.registration, .registered)
+
+        let reopened = try session(root, self.adapter())
+        XCTAssertFalse(reopened.status().reviewRequired)
+        XCTAssertEqual(reopened.status().record?.phase, .restored)
+        XCTAssertFalse(reopened.status().executionAuthorized)
+    }
+
+    func testOriginallyAbsentPreferenceKeysAreRestoredExactly() throws {
+        let absent = NativeLimitPreferenceState(featureEnabled: nil, targetPercent: nil)!
+        let adapter = self.adapter(absent)
+        let session = try session(fixture(), adapter)
+        _ = try session.capture(host: host, now: 0)
+        _ = try session.prepareRegistration(targetState: target, host: host, now: 1)
+        _ = try session.registerPrepared(now: 2)
+        _ = try session.confirmRegistration(now: 3)
+        _ = try session.prepareRestore(now: 4)
+        _ = try session.restorePrepared(now: 5)
+        _ = try session.confirmRestore(now: 6)
+
+        let restored = try adapter.readTarget(host: host, now: 7)
+        XCTAssertNil(restored.preferenceState.featureEnabled)
+        XCTAssertNil(restored.preferenceState.targetPercent)
+        XCTAssertEqual(restored.registration, .notRegistered)
+    }
+
+    func testEveryUnfinishedCheckpointRequiresReviewAfterRestart() throws {
+        for boundary in 0...5 {
+            let root = try fixture()
+            let adapter = self.adapter()
+            let active = try session(root, adapter)
+            _ = try active.capture(host: host, now: 0)
+            if boundary >= 1 {
+                _ = try active.prepareRegistration(targetState: target, host: host, now: 1)
+            }
+            if boundary >= 2 {
+                _ = try active.registerPrepared(now: 2)
+            }
+            if boundary >= 3 {
+                _ = try active.confirmRegistration(now: 3)
+            }
+            if boundary >= 4 {
+                _ = try active.prepareRestore(now: 4)
+            }
+            if boundary >= 5 {
+                _ = try active.restorePrepared(now: 5)
+            }
+
+            let restarted = try session(root, self.adapter())
+            XCTAssertTrue(restarted.status().reviewRequired, "boundary \(boundary)")
+            XCTAssertThrowsError(try restarted.capture(host: host, now: 10)) {
+                XCTAssertEqual($0 as? NativeTargetSessionError, .reviewRequired)
+            }
+        }
+    }
+
+    func testExternalPreferenceChangeIsNeverOverwritten() throws {
+        let adapter = self.adapter()
+        let session = try session(fixture(), adapter)
+        _ = try session.capture(host: host, now: 0)
+        let external = NativeLimitPreferenceState(featureEnabled: true, targetPercent: 85)!
+        adapter.injectExternalStateForTesting(external, registration: .registered)
+
+        XCTAssertThrowsError(try session.prepareRegistration(targetState: target, host: host, now: 1)) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .reviewRequired)
+        }
+        XCTAssertEqual(session.status().record?.phase, .reviewRequired)
+        XCTAssertEqual(session.status().record?.failure, .externalStateChanged)
+
+        let readback = try adapter.readTarget(host: host, now: 2)
+        XCTAssertEqual(readback.preferenceState, external)
+    }
+
+    func testUnknownRegistrationCannotBeCaptured() throws {
+        let adapter = self.adapter()
+        adapter.injectExternalStateForTesting(original, registration: .unknown)
+        let session = try session(fixture(), adapter)
+
+        XCTAssertThrowsError(try session.capture(host: host, now: 0)) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .registrationUnknown)
+        }
+        XCTAssertNil(session.status().record)
+    }
+
+    func testRegistrationReadbackMismatchRequiresManualReview() throws {
+        let adapter = self.adapter(fault: .registrationReadbackMismatch)
+        let session = try session(fixture(), adapter)
+        _ = try session.capture(host: host, now: 0)
+        _ = try session.prepareRegistration(targetState: target, host: host, now: 1)
+        _ = try session.registerPrepared(now: 2)
+
+        XCTAssertThrowsError(try session.confirmRegistration(now: 3)) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .reviewRequired)
+        }
+        XCTAssertTrue(session.status().reviewRequired)
+        XCTAssertEqual(session.status().record?.phase, .reviewRequired)
+        XCTAssertNotNil(session.status().record?.failure)
+    }
+
+    func testRestoreReadbackMismatchLatchesConflictAndNeverRetries() throws {
+        let root = try fixture()
+        let adapter = self.adapter(fault: .restoreReadbackMismatch)
+        let session = try session(root, adapter)
+        try apply(session)
+        _ = try session.prepareRestore(now: 4)
+        _ = try session.restorePrepared(now: 5)
+
+        XCTAssertThrowsError(try session.confirmRestore(now: 6)) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .reviewRequired)
+        }
+        XCTAssertTrue(session.status().reviewRequired)
+
+        let restoration = try NativeRestorationCoordinator(directoryURL: root, simulationAllowed: true)
+        XCTAssertEqual(restoration.status().record?.phase, .conflict)
+        XCTAssertEqual(restoration.status().record?.conflict, .restoreReadbackMismatch)
+    }
+
+    func testRejectedRegistrationIsNotRetriedOrAutomaticallyRestored() throws {
+        let adapter = self.adapter(fault: .rejectRegistration)
+        let session = try session(fixture(), adapter)
+        _ = try session.capture(host: host, now: 0)
+        _ = try session.prepareRegistration(targetState: target, host: host, now: 1)
+
+        XCTAssertThrowsError(try session.registerPrepared(now: 2)) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .reviewRequired)
+        }
+        XCTAssertTrue(session.status().reviewRequired)
+        let readback = try adapter.readTarget(host: host, now: 3)
+        XCTAssertEqual(readback.preferenceState, original)
+    }
+
+    func testCorruptSessionCheckpointIsRejected() throws {
+        let root = try fixture()
+        let active = try session(root, self.adapter())
+        _ = try active.capture(host: host, now: 0)
+        let checkpoint = root.appendingPathComponent("native-target-session.json")
+        let bytes = try Data(contentsOf: checkpoint)
+        try Data(bytes.dropLast()).write(to: checkpoint)
+
+        XCTAssertThrowsError(try session(root, self.adapter())) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .storageFailure)
+        }
+    }
+}
+#endif
