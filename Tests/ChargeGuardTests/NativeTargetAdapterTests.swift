@@ -257,9 +257,9 @@ final class NativeTargetAdapterTests: XCTestCase {
 
     func testClockMustIncreaseStrictlyAndObservationsExpire() throws {
         let original = try state(nil, nil)
-        let adapter = try adapter(original)
-        _ = try adapter.readTarget(host: host(), now: 1)
-        XCTAssertThrowsError(try adapter.readTarget(host: host(), now: 1)) {
+        let firstAdapter = try adapter(original)
+        _ = try firstAdapter.readTarget(host: host(), now: 1)
+        XCTAssertThrowsError(try firstAdapter.readTarget(host: host(), now: 1)) {
             XCTAssertEqual($0 as? NativeTargetAdapterError, .invalidClock)
         }
 
