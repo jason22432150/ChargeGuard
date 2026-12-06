@@ -245,6 +245,37 @@ jobs:
           PY
           if "$cli" --intel-diagnose --mock; then exit 1; fi
           if "$cli" --apple-silicon-diagnose --intel-diagnose; then exit 1; fi
+      - name: P08 firmware evidence privacy and read-only diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --firmware-diagnose > "$RUNNER_TEMP/cg-firmware-diagnostic.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-firmware-diagnostic.json").read_text())
+          assert r["schemaVersion"] == 1 and r["revision"] == "CG-P08-002-v1"
+          assert r["host"]["platform"] == "macOS"
+          assert r["identityConsistent"] is True
+          assert r["firmware"]["status"] in ("available", "partial", "identityMismatch", "identityIncomplete", "commandFailed", "invalidOutput", "conflictingFirmwareFields")
+          assert r["firmware"]["source"] in ("systemProfiler", "none")
+          assert r["firmware"]["physicalMachineVerified"] is False
+          assert r["firmware"]["executionAuthorized"] is False
+          assert r["intelModelEvidence"] in ("t2Expected", "nonT2Expected", "unknown")
+          assert r["nativeChargeLimitInspection"] == "notInspected"
+          assert "actualT2Present" not in r
+          raw = (Path(os.environ["RUNNER_TEMP"]) / "cg-firmware-diagnostic.json").read_text()
+          for forbidden in ("serial_number", "serialNumber", "hardware_UUID", "hardwareUUID", "platform_UUID", "provisioning_UDID", "ibridge_boot_uuid"):
+              assert forbidden not in raw
+          if r["firmware"]["status"] == "available":
+              assert r["firmware"]["modelMatchesHost"] is True
+              assert r["firmware"]["firmwareVersion"]
+          if r["firmware"]["status"] == "identityMismatch":
+              assert r["firmware"]["modelMatchesHost"] is False
+              assert "firmwareVersion" not in r["firmware"]
+          PY
+          if "$cli" --firmware-diagnose --mock; then exit 1; fi
       - name: P04 mock charging transaction regression
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression

@@ -24,6 +24,7 @@ if args == ["--help"] {
     print("       chargeguard-cli --thermal-sample")
     print("       chargeguard-cli --thermal-diagnose [--mock]")
     print("       chargeguard-cli --hardware-acceptance")
+    print("       chargeguard-cli --firmware-diagnose")
     print("       chargeguard-cli --intel-diagnose")
     print("       chargeguard-cli --apple-silicon-diagnose")
     print("       chargeguard-cli --smc-diagnose [--mock]")
@@ -31,6 +32,18 @@ if args == ["--help"] {
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Exclusive, allowlisted System Profiler firmware inventory. No raw output is emitted.
+if args.first == "--firmware-diagnose" {
+    guard args == ["--firmware-diagnose"] else { fail("Usage: --firmware-diagnose") }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    do {
+        let report = FirmwareDiagnosticReport.collect()
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data("\\n".utf8))
+        exit(0)
+    } catch { fail("Unable to output firmware diagnostic report.", code: 1) }
 }
 // Read-only port catalog or explicitly simulated LED preference.
 if args.first == "--magsafe-diagnose" || args.first == "--magsafe-preview" {

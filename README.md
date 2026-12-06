@@ -279,3 +279,6 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P07-010 唯讀開發版整合驗收與後續交接](docs/CG-P07-010-dev-acceptance.md)
 
 - [CG-P08-001 原生硬體控制技術研究](docs/CG-P08-001-native-control-research.md)
+
+- `swift run chargeguard-cli --firmware-diagnose`：唯讀取得 system_profiler 韌體、OS Loader、晶片及 iBridge 候選證據；只輸出 allowlist 欄位，不輸出序號/UUID；不代表實體 T2 認證或控制授權。
+- [CG-P08-002 Firmware 與硬體能力鑑別](docs/CG-P08-002-firmware-evidence.md)
