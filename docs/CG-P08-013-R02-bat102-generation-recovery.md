@@ -5,7 +5,7 @@
 - Base commit: b60781a2ef01f264c2b23d8b50940c52e19b7467
 - Parent task: CG-P08-013-R01 (PR #1, Draft / unmerged)
 - Scope: deterministic mock-only session binding, authorization generation and durable recovery regression
-- Status: implementation committed; CI verification pending
+- Status: initial implementation committed as a318d05; CI #110 failed during Unit Tests because the new test queried unavailable OfflineWriterDiagnostics fields. Corrected in CG-P08-013-R03.
 
 ## Goal
 
@@ -74,15 +74,25 @@ R02 does not claim that all 35 BAT-102 acceptance cases are complete. Background
 - OfflineTransactionStore remains a same-user fixture store, not a production journal or anti-rollback boundary.
 - Hardware execution remains unauthorized.
 
+## Initial CI result and correction
+
+- Workflow: CG-P01 macOS read-only CI
+- CI: #110 / Run ID 47672118271 / Attempt 1
+- Commit SHA: a318d05c1f1e5e1a4112969a56e809775b53bd04
+- Build: Success
+- Unit Tests: Failed at compile time
+- Root cause: BAT102SessionGenerationRecoveryTests referenced connections and activeSessions on OfflineWriterDiagnostics; those fields do not exist on that type.
+- Correction: CG-P08-013-R03 adds fixture-owned registeredConnectionCount and removes the invalid diagnostic references. No production diagnostics API was expanded.
+
 ## Validation
 
-- [ ] Swift build and XCTest on macOS CI
+- [ ] Corrected Swift build and XCTest on macOS CI
 - [ ] Existing P08 session, single-writer, durable transaction and recovery-query regression
 - [ ] New BAT-102 generation / authorization / recovery tests
-- [ ] Confirm production XPC / Helper / hardware execution remain disabled
+- [x] Confirm production XPC / Helper / hardware execution remain disabled
 
 ## Next task
 
-CG-P08-013-R03 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
+CG-P08-013-R04 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
 
 Continue with the uncovered mock-only acceptance cases: background session versus primary console user, concurrent admission/busy behavior, per-session logout semantics, external-change conflict, event provenance and deterministic revoke/dispatch ordering. Keep all production authorization and hardware execution denied.

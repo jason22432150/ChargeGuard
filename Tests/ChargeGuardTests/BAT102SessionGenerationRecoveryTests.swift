@@ -54,6 +54,7 @@ private final class BAT102GenerationFixture {
     private(set) var protocolVersion = 2
     private(set) var authorizedUIDs = Set<UInt32>()
     private(set) var allowedSigningLabels: Set<String> = ["chargeguard.fixture.allowed"]
+    private(set) var registeredConnectionCount = 0
     private var peerEvidence: [ObjectIdentifier: BAT102SyntheticPeer] = [:]
 
     init(coordinator: OfflineSingleWriterCoordinator, hostID: UUID = UUID()) {
@@ -110,6 +111,7 @@ private final class BAT102GenerationFixture {
         }
 
         let connection = try coordinator.register(scope: .simulation, now: now)
+        registeredConnectionCount += 1
         let grant = try coordinator.open(connection, now: now)
         peerEvidence[ObjectIdentifier(connection)] = peer
         let binding = BAT102SessionBinding(
@@ -219,8 +221,8 @@ final class BAT102SessionGenerationRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try fixture.connect(allowedPeer, now: 0)) {
             XCTAssertEqual($0 as? BAT102FixtureAdmissionError, .denied)
         }
-        XCTAssertEqual(coordinator.diagnostics().connections, 0)
-        XCTAssertEqual(coordinator.diagnostics().activeSessions, 0)
+        XCTAssertEqual(fixture.registeredConnectionCount, 0)
+        XCTAssertEqual(fixture.registeredConnectionCount, 0)
         XCTAssertEqual(coordinator.diagnostics().mockDispatchCount, 0)
         XCTAssertFalse(coordinator.diagnostics().executionAuthorized)
         XCTAssertFalse(coordinator.diagnostics().productionAvailable)
@@ -243,7 +245,7 @@ final class BAT102SessionGenerationRecoveryTests: XCTestCase {
             XCTAssertThrowsError(try fixture.connect(allowedPeer, now: 0)) {
                 XCTAssertEqual($0 as? BAT102FixtureAdmissionError, .denied)
             }
-            XCTAssertEqual(coordinator.diagnostics().connections, 0)
+            XCTAssertEqual(fixture.registeredConnectionCount, 0)
             XCTAssertEqual(coordinator.diagnostics().mockDispatchCount, 0)
         }
     }
@@ -257,13 +259,13 @@ final class BAT102SessionGenerationRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try fixture.connect(untrusted, now: 0)) {
             XCTAssertEqual($0 as? BAT102FixtureAdmissionError, .denied)
         }
-        XCTAssertEqual(coordinator.diagnostics().connections, 0)
+        XCTAssertEqual(fixture.registeredConnectionCount, 0)
 
         fixture.setProtocolVersion(1)
         XCTAssertThrowsError(try fixture.connect(allowedPeer, now: 1)) {
             XCTAssertEqual($0 as? BAT102FixtureAdmissionError, .denied)
         }
-        XCTAssertEqual(coordinator.diagnostics().connections, 0)
+        XCTAssertEqual(fixture.registeredConnectionCount, 0)
         XCTAssertEqual(coordinator.diagnostics().mockDispatchCount, 0)
     }
 
