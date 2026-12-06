@@ -119,11 +119,16 @@ final class OfflineTransactionStore {
             throw OfflineWriterError.storageFailure
         }
         var ids = Set<UUID>()
+        var lastSequences: [UUID: UInt64] = [:]
         for (index, entry) in record.entries.enumerated() {
             guard entry.ordinal == index + 1, ids.insert(entry.requestID).inserted,
-                  entry.valid, entry.terminal || index == record.entries.count - 1 else {
+                  entry.valid, entry.terminal || index == record.entries.count - 1,
+                  entry.sequence > (lastSequences[entry.sessionID] ?? 0) else {
                 throw OfflineWriterError.storageFailure
             }
+            // Read-only requests may cause gaps; mutation sequences for the
+            // same session must nevertheless increase strictly.
+            lastSequences[entry.sessionID] = entry.sequence
         }
         let checksum = Data(SHA256.hash(data: try encoder().encode(record)))
         let bytes = try encoder().encode(OfflineCheckpointEnvelope(
