@@ -151,7 +151,9 @@ private final class BAT102GenerationFixture {
                  requestID: UUID = UUID(),
                  now: TimeInterval) throws -> OfflineWriterToken {
         guard isCurrent(session) else {
-            coordinator.revokeAll()
+            // A stale background peer may close only its own connection.
+            // It must not revoke a newer primary-console user's session.
+            coordinator.close(session.connection)
             throw BAT102FixtureAdmissionError.denied
         }
         let request = try OfflineIPCRequest(
@@ -169,7 +171,9 @@ private final class BAT102GenerationFixture {
                   for session: BAT102AuthorizedSession,
                   now: TimeInterval) throws {
         guard isCurrent(session) else {
-            coordinator.revokeAll()
+            // A stale background peer may close only its own connection.
+            // It must not revoke a newer primary-console user's session.
+            coordinator.close(session.connection)
             throw BAT102FixtureAdmissionError.denied
         }
         try coordinator.dispatch(token, now: now)
@@ -464,5 +468,106 @@ final class BAT102SessionGenerationRecoveryTests: XCTestCase {
             XCTAssertEqual($0 as? OfflineWriterError, .storageFailure)
         }
     }
+
+    func testStaleBackgroundSessionCannotRevokeCurrentConsoleSession() throws {
+        let coordinator = try memoryCoordinator()
+        let fixture = BAT102GenerationFixture(coordinator: coordinator)
+        let peerB = BAT102SyntheticPeer(uid: 502, pid: 2002, auditSessionID: 7002,
+                                        signingLabel: "chargeguard.fixture.allowed")
+        fixture.setAuthorization(true, for: allowedPeer.uid)
+        let sessionA = try fixture.connect(allowedPeer, now: 0)
+
+        fixture.setAuthorization(true, for: peerB.uid)
+        fixture.setConsoleObservation(.fresh(uid: peerB.uid, generation: 2))
+        let sessionB = try fixture.connect(peerB, now: 2)
+
+        // A's background process is still present, but its old session is stale.
+        // Rejecting A must close only A's handle, not revoke B's fresh session.
+        XCTAssertThrowsError(try fixture.prepare(sessionA, now: 3)) {
+            XCTAssertEqual($0 as? BAT102FixtureAdmissionError, .denied)
+        }
+        let tokenB = try fixture.prepare(sessionB, now: 4)
+        try fixture.dispatch(tokenB, for: sessionB, now: 5)
+        try coordinator.acknowledge(tokenB, succeeded: true, now: 6)
+        let reply = try coordinator.confirm(tokenB, matches: true, now: 6)
+
+        XCTAssertEqual(reply?.result, .mockCompleted)
+        XCTAssertEqual(coordinator.diagnostics().phase, .verified)
+        XCTAssertEqual(coordinator.diagnostics().mockDispatchCount, 1)
+        XCTAssertFalse(coordinator.diagnostics().writerHeld)
+    }
+
+    func testClosingBackgroundConnectionDoesNotAbortPrimaryUsersOperation() throws {
+        let coordinator = try memoryCoordinator()
+        let fixture = BAT102GenerationFixture(coordinator: coordinator)
+        let peerB = BAT102SyntheticPeer(uid: 502, pid: 2002, auditSessionID: 7002,
+                                        signingLabel: "chargeguard.fixture.allowed")
+        fixture.setAuthorization(true, for: allowedPeer.uid)
+        let sessionA = try fixture.connect(allowedPeer, now: 0)
+
+        fixture.setAuthorization(true, for: peerB.uid)
+        fixture.setConsoleObservation(.fresh(uid: peerB.uid, generation: 2))
+        let sessionB = try fixture.connect(peerB, now: 2)
+        let tokenB = try fixture.prepare(sessionB, now: 3)
+
+        // A precise logout event for the old background connection is local.
+        coordinator.close(sessionA.connection)
+        XCTAssertEqual(coordinator.diagnostics().phase, .prepared)
+        XCTAssertTrue(coordinator.diagnostics().writerHeld)
+        XCTAssertEqual(coordinator.diagnostics().mockDispatchCount, 0)
+
+        try fixture.dispatch(tokenB, for: sessionB, now: 4)
+        try coordinator.acknowledge(tokenB, succeeded: true, now: 5)
+        let reply = try coordinator.confirm(tokenB, matches: true, now: 5)
+        XCTAssertEqual(reply?.result, .mockCompleted)
+        XCTAssertEqual(coordinator.diagnostics().phase, .verified)
+        XCTAssertEqual(coordinator.diagnostics().mockDispatchCount, 1)
+    }
+
+    func testCrossUserNonceSessionAndRequestIDReplayAreRejected() throws {
+        let coordinator = try memoryCoordinator()
+        let fixture = BAT102GenerationFixture(coordinator: coordinator)
+        let peerB = BAT102SyntheticPeer(uid: 502, pid: 2002, auditSessionID: 7002,
+                                        signingLabel: "chargeguard.fixture.allowed")
+        fixture.setAuthorization(true, for: allowedPeer.uid)
+        let sessionA = try fixture.connect(allowedPeer, now: 0)
+        let requestID = UUID()
+        _ = try fixture.prepare(sessionA, requestID: requestID, now: 1)
+
+        fixture.setAuthorization(true, for: peerB.uid)
+        fixture.setConsoleObservation(.fresh(uid: peerB.uid, generation: 2))
+        let firstBSession = try fixture.connect(peerB, now: 2)
+
+        // User B cannot present User A's session identity or nonce on B's connection.
+        let borrowed = try OfflineIPCRequest(
+            requestID: UUID(),
+            sessionID: sessionA.grant.sessionID,
+            nonce: sessionA.grant.nonce,
+            sequence: sessionA.grant.nextSequence,
+            command: .mockOperation(.hysteresis)
+        )
+        XCTAssertThrowsError(try coordinator.prepare(
+            OfflineIPCCodec.encodeRequest(borrowed), on: firstBSession.connection, now: 3
+        ))
+
+        // A wrong-session attempt invalidates that connection; B must handshake again.
+        let freshBSession = try fixture.connect(peerB, now: 4)
+        XCTAssertNotEqual(freshBSession.grant.sessionID, sessionA.grant.sessionID)
+        XCTAssertNotEqual(freshBSession.grant.nonce, sessionA.grant.nonce)
+
+        // The host-wide request ledger still consumes A's admitted request ID.
+        XCTAssertThrowsError(try fixture.prepare(freshBSession, requestID: requestID, now: 5)) {
+            XCTAssertEqual($0 as? OfflineWriterError, .replay)
+        }
+        let freshToken = try fixture.prepare(freshBSession, now: 6)
+        try fixture.dispatch(freshToken, for: freshBSession, now: 7)
+        try coordinator.acknowledge(freshToken, succeeded: true, now: 8)
+        let reply = try coordinator.confirm(freshToken, matches: true, now: 8)
+
+        XCTAssertEqual(reply?.result, .mockCompleted)
+        XCTAssertEqual(coordinator.diagnostics().phase, .verified)
+        XCTAssertEqual(coordinator.diagnostics().mockDispatchCount, 1)
+    }
+
 }
 #endif

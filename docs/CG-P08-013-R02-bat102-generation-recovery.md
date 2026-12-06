@@ -74,7 +74,7 @@ R02 does not claim that all 35 BAT-102 acceptance cases are complete. Background
 - OfflineTransactionStore remains a same-user fixture store, not a production journal or anti-rollback boundary.
 - Hardware execution remains unauthorized.
 
-## Initial CI result and correction
+## CI and correction history
 
 - Workflow: CG-P01 macOS read-only CI
 - CI: #110 / Run ID 47672118271 / Attempt 1
@@ -96,3 +96,10 @@ R02 does not claim that all 35 BAT-102 acceptance cases are complete. Background
 CG-P08-013-R05 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
 
 Continue with the uncovered mock-only acceptance cases: background session versus primary console user, concurrent admission/busy behavior, per-session logout semantics, external-change conflict, event provenance and deterministic revoke/dispatch ordering. Keep all production authorization and hardware execution denied.
+
+
+## Final R04 verification
+
+- CI #112 / Run ID 47672754494 / Attempt 1 / Success
+- Commit: 24702538f6a8eafdd390dd87f9268efa980656d7
+- Swift Build, 582 Unit Tests, Mock/read-only smoke tests and P02–P07 regression steps all passed.

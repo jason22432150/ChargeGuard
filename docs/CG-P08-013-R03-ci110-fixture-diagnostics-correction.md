@@ -43,12 +43,18 @@ This was a test-fixture API mismatch. The coordinator implementation and durable
 - Root cause: the test still required the checkpoint bytes to remain identical after a prepared-cut restart. Recovery correctly rewrote prepared to abortedBeforeDispatch, so the byte count changed from 427 to 437.
 - Correction: R04 asserts the rewritten terminal checkpoint for prepared, while dispatched/acknowledged/verified retain byte-for-byte expectations.
 
-## Validation required
+## R04 validation result
 
-- [ ] R04 Swift build
-- [ ] Unit tests, including BAT102SessionGenerationRecoveryTests
-- [ ] OfflineDurableTransactionTests crash/reopen and fault-injection regression
-- [ ] Full CG-P01 macOS read-only CI workflow
+- CI: #112 / Run ID 47672754494 / Attempt 1 / Success
+- Commit SHA: 24702538f6a8eafdd390dd87f9268efa980656d7
+- Swift Build: Success
+- Unit Tests: Success (582 tests)
+- Mock / read-only smoke and P02–P07 regression: Success
+
+- [x] R04 Swift build
+- [x] Unit tests, including BAT102SessionGenerationRecoveryTests
+- [x] OfflineDurableTransactionTests crash/reopen and fault-injection regression
+- [x] Full CG-P01 macOS read-only CI workflow
 - [x] Confirm production XPC / Helper / hardware execution remain disabled
 
 ## Safety boundary
@@ -57,6 +63,6 @@ No production XPC, LaunchAgent, LaunchDaemon, privileged Helper, root operation,
 
 ## Next task
 
-CG-P08-013-R05 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
+CG-P08-013-R06 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
 
 Continue with background-session isolation, concurrent admission/busy behavior, per-session logout semantics, external-change conflict, event provenance and deterministic revoke/dispatch ordering. Keep production authorization and hardware execution denied.
