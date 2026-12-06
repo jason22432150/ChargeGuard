@@ -1,6 +1,6 @@
 # CG-P08-009 — Fixture Durable Replay Ledger
 
-狀態：R01 規格定義完成（CI #88）；R02 核心完成（CI #89）；R03/R04 曾因測試編譯錯誤未通過（CI #90/#91）；R05 已修正並通過完整 CI #92。Fixture 驗收完成，Production 尚未實作。
+狀態：R01 規格定義完成（CI #88）；R02 核心完成（CI #89）；R03 CI #90 為測試編譯錯誤；R04 CI #91 為 Python subprocess 測試執行失敗；R05 已修正並通過完整 CI #92。Fixture 驗收完成，Production 尚未實作。
 日期：2026-12-06。
 前置任務：CG-P08-008（CI #87，Run ID `47615766936`，Attempt 1，成功）。
 
@@ -81,7 +81,7 @@ Fixture ledger 不等於 production replay defense。正式啟用前仍需 authe
 ## R05 — CI #90/#91 根因修正
 
 - CI #90、#91 的 Unit Tests 均未通過，故不可視為驗收完成。
-- 修正 audit event assertion，改用明確的 `reduce(into:)` closure，避免 Swift compiler 對 filter closure 的解析錯誤。
+- 改用明確的 `reduce(into:)` audit assertion。CI #90 的 Swift Key Path 編譯錯誤已由 R04 修正；CI #91 已成功編譯並執行單元測試，失敗並非 filter closure 編譯問題。
 - 修正 Python subprocess script 的 newline separator：由字面反斜線加 n 改為真正換行，否則 Python 會把整段 script 當成單行而無法正確解析。
 - 移除不必要的 mutable optional ledger 測試變數，避免無效狀態與 warning。
 - 本修訂僅修正測試與驗證程式，不放寬安全檢查。
@@ -98,3 +98,11 @@ Fixture ledger 不等於 production replay defense。正式啟用前仍需 authe
 - 專用 `P08 fixture session advisory ownership lock regression` 成功。
 - CI #90/#91 保留為歷史失敗紀錄，不以後續成功覆寫其狀態。
 - CG-P08-009 fixture/simulation 範圍驗收完成；不代表 production replay defense、XPC peer authentication 或實體控制已完成。
+
+
+## 歷史 CI #91 根因更正與後續缺口（P08-010-R02 審查）
+
+- CI #91 / Run ID `47619110312` / Job ID `145985917861` 實際 log：`testLedgerOwnershipLockBlocksIndependentProcess` 執行 Python 時出現 `SyntaxError: unexpected character after line continuation character`；exit status 為 1 且 stdout 未出現 blocked。513 tests、2 failures，非 Swift 編譯失敗。
+- R05 修正 newline separator 後 CI #92 成功；R06 結案文件 CI #93 成功。歷史失敗紀錄不變。
+- 靜態審查另發現 DurableRequestReplayLedger 本體未在 store.save error 後 latch；現有 RequestSecurityGate 的 latch 只保護該 gate。需防止 shared ledger 被其他 gate 或 direct admit 重試而以舊記憶體狀態覆蓋不確定的 durable record。
+- 新增待辦 CG-P08-009-R07：owner-level storage fault latch 與 fault-injection regression。此缺口尚未以實際故障注入重現；CI #92/#93 的成功不能證明此分支已安全。既有 fixture regression 已通過，但此新增驗收條件未完成；production 仍 denied。優先於 P08-010-R03。
