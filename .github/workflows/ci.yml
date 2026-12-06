@@ -280,8 +280,6 @@ jobs:
         run: swift test --skip-build --filter 'NativeRestorationCoordinatorTests|OperationJournalTests|MockSystemHandoverTests'
       - name: P08 production peer security design regression (offline only)
         run: swift test --skip-build --filter 'PeerSecurityTests|XPCTransportTests|HelperLifecycleTests'
-      - name: P08 mock-only native target adapter protocol regression
-        run: swift test --skip-build --filter 'NativeTargetAdapterTests'
       - name: P08 read-only controller conflict and capability isolation
         shell: bash
         run: |
@@ -321,6 +319,8 @@ jobs:
               assert forbidden not in raw
           PY
           if "$cli" --controller-diagnose --mock; then exit 1; fi
+      - name: P08 mock-only native target adapter protocol regression
+        run: swift test --skip-build --filter 'NativeTargetAdapterTests'
       - name: P04 mock charging transaction regression
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression

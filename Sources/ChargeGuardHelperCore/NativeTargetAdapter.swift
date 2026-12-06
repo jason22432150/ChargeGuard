@@ -357,3 +357,4 @@ public enum NativeTargetCompatibility {
         return .init(host: host, osArchitectureGate: gate, firmwareGate: .unreviewed)
     }
 }
+#endif

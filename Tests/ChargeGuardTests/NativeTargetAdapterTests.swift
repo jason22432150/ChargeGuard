@@ -56,9 +56,8 @@ final class NativeTargetAdapterTests: XCTestCase {
         XCTAssertThrowsError(try adapter.readTarget(host: host, now: 1)) {
             XCTAssertEqual($0 as? NativeTargetAdapterError, .simulationRequired)
         }
-        let observation = NativeTargetReadback(host: host, preferenceState: original,
-            registration: .notRegistered, acquiredAt: 1, sequence: 0,
-            backendID: adapter.descriptor.identifier, backendRevision: adapter.descriptor.revision, source: .mock)
+        let fixture = MockNativeTargetAdapter(host: host, initialState: original, simulationAllowed: true)
+        let observation = try fixture.readTarget(host: host, now: 1)
         XCTAssertThrowsError(try adapter.registerTarget(state(true, 80),
             expectedCurrentState: original, basedOn: observation, host: host, now: 2)) {
             XCTAssertEqual($0 as? NativeTargetAdapterError, .simulationRequired)
@@ -99,10 +98,12 @@ final class NativeTargetAdapterTests: XCTestCase {
 
     func testTargetRangeMatchesDocumentedUserFacingRange() throws {
         let original = try state(nil, nil)
-        for invalid in [79, 101] {
+        let invalid101 = try JSONDecoder().decode(NativeLimitPreferenceState.self,
+            from: Data("{\"featureEnabled\":true,\"targetPercent\":101}".utf8))
+        for invalidState in [try state(true, 79), invalid101] {
             let adapter = try adapter(original)
             let before = try adapter.readTarget(host: host(), now: 1)
-            XCTAssertThrowsError(try adapter.registerTarget(state(true, invalid),
+            XCTAssertThrowsError(try adapter.registerTarget(invalidState,
                 expectedCurrentState: original, basedOn: before, host: host(), now: 2)) {
                 XCTAssertEqual($0 as? NativeTargetAdapterError, .invalidTarget)
             }
