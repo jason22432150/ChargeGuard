@@ -71,6 +71,7 @@ final class OfflineSessionManager: @unchecked Sendable {
         var next: UInt64 = 1
         var accepted = Set<UUID>()
         var pending: OfflineSessionReservation?
+        var pendingCommitted = false
     }
     private struct Connection {
         // Retain identity while registered; a closed handle cannot re-register.
@@ -219,6 +220,7 @@ final class OfflineSessionManager: @unchecked Sendable {
         guard session.accepted.count < Self.maxRequestIDs else { throw OfflineSessionError.capacity }
         let reservation = OfflineSessionReservation(request: request)
         session.pending = reservation
+        session.pendingCommitted = false
         connection.session = session
         connections[key] = connection
         return reservation
@@ -237,6 +239,19 @@ final class OfflineSessionManager: @unchecked Sendable {
               let pending = session.pending, pending === reservation else {
             throw OfflineSessionError.invalidReservation
         }
+        if session.pendingCommitted {
+            guard admitted else { throw OfflineSessionError.invalidReservation }
+            session.pending = nil
+            session.pendingCommitted = false
+            if session.next == 0 {
+                connection.session = nil
+                connections[key] = connection
+                return
+            }
+            connection.session = session
+            connections[key] = connection
+            return
+        }
         session.pending = nil
         if admitted {
             session.accepted.insert(reservation.request.requestID)
@@ -251,6 +266,42 @@ final class OfflineSessionManager: @unchecked Sendable {
         }
         connection.session = session
         connections[key] = connection
+    }
+
+    // Volatile fixture admission before mock handoff, retaining in-flight
+    // reservation until finish. Never substitute for a durable transaction.
+    func commitPending(_ reservation: OfflineSessionReservation, on handle: OfflineFixtureConnection,
+                       now: TimeInterval) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try checkTime(now)
+        let key = ObjectIdentifier(handle)
+        guard var connection = connections[key], var session = connection.session,
+              let pending = session.pending, pending === reservation,
+              !session.pendingCommitted else { throw OfflineSessionError.invalidReservation }
+        session.accepted.insert(reservation.request.requestID)
+        session.lastAccepted = now
+        // Zero is an internal exhausted sentinel, never an accepted sequence.
+        session.next = Self.nextSequence(after: session.next) ?? 0
+        session.pendingCommitted = true
+        connection.session = session
+        connections[key] = connection
+    }
+
+    func validateCommitted(_ reservation: OfflineSessionReservation, on handle: OfflineFixtureConnection,
+                           now: TimeInterval) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try checkTime(now)
+        guard let session = connections[ObjectIdentifier(handle)]?.session,
+              let pending = session.pending, pending === reservation,
+              session.pendingCommitted else { throw OfflineSessionError.invalidReservation }
+    }
+
+    func observeTime(_ now: TimeInterval) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try checkTime(now)
     }
 
     static func nextSequence(after current: UInt64) -> UInt64? {
