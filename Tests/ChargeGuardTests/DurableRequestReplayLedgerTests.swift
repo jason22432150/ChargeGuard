@@ -100,9 +100,12 @@ final class DurableRequestReplayLedgerTests: XCTestCase {
         let second = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
         XCTAssertEqual(gate.handle(first, peer: peer).error, .internalError)
         XCTAssertEqual(gate.handle(second, peer: peer).error, .internalError)
-        XCTAssertEqual(gate.auditSnapshot().filter {
-            $0.event == .replayLedgerUnavailable
-        }.count, 2)
+        let unavailableCount = gate.auditSnapshot().reduce(into: 0) { count, record in
+            if record.event == SecurityAuditEvent.replayLedgerUnavailable {
+                count += 1
+            }
+        }
+        XCTAssertEqual(unavailableCount, 2)
     }
 
     func testLedgerOwnershipLockBlocksIndependentProcess() throws {
@@ -124,7 +127,7 @@ final class DurableRequestReplayLedgerTests: XCTestCase {
             "else:",
             "    print('acquired')",
             "    sys.exit(2)"
-        ].joined(separator: "\\n")
+        ].joined(separator: "\n")
         process.arguments = ["python3", "-c", script, lockURL.path]
 
         let outputPipe = Pipe()
@@ -162,9 +165,10 @@ final class DurableRequestReplayLedgerTests: XCTestCase {
 
     func testHostMismatchAndCorruptCheckpointFailClosed() throws {
         let hostRoot = try fixture()
-        var original: DurableRequestReplayLedger? = try DurableRequestReplayLedger(
-            directoryURL: hostRoot, hostBinding: host, simulationAllowed: true)
-        original = nil
+        do {
+            _ = try DurableRequestReplayLedger(directoryURL: hostRoot,
+                hostBinding: host, simulationAllowed: true)
+        }
         let otherHost = NativeHostBinding(model: "Mac14,10", architecture: .arm64,
             osVersion: "27.2.1", osBuild: "26B132",
             firmwareVersion: "11881.140.96.0.0")!

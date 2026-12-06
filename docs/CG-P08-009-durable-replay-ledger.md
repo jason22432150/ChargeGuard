@@ -76,3 +76,12 @@ Fixture ledger 不等於 production replay defense。正式啟用前仍需 authe
 - CI #90｜Run ID `47618879251`｜Attempt 1｜Unit Tests 失敗。
 - 根本原因：測試中的 Swift Key Path 多了一層跳脫，編譯器回報 `expected expression path in Swift key path`；Build 成功。
 - R04 改用明確的 `filter { $0.event == ... }`，並增加第二個 OS Process 嘗試取得 Ledger lock 的回歸測試。
+
+
+## R05 — CI #90/#91 根因修正
+
+- CI #90、#91 的 Unit Tests 均未通過，故不可視為驗收完成。
+- 修正 audit event assertion，改用明確的 `reduce(into:)` closure，避免 Swift compiler 對 filter closure 的解析錯誤。
+- 修正 Python subprocess script 的 newline separator：由字面反斜線加 n 改為真正換行，否則 Python 會把整段 script 當成單行而無法正確解析。
+- 移除不必要的 mutable optional ledger 測試變數，避免無效狀態與 warning。
+- 本修訂僅修正測試與驗證程式，不放寬安全檢查。
