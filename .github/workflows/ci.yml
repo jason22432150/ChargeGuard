@@ -276,6 +276,8 @@ jobs:
               assert "firmwareVersion" not in r["firmware"]
           PY
           if "$cli" --firmware-diagnose --mock; then exit 1; fi
+      - name: P08 mock native state snapshot and restoration regression
+        run: swift test --skip-build --filter 'NativeRestorationCoordinatorTests|OperationJournalTests|MockSystemHandoverTests'
       - name: P04 mock charging transaction regression
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression

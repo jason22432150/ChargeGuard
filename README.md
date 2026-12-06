@@ -282,3 +282,4 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 - `swift run chargeguard-cli --firmware-diagnose`：唯讀取得 system_profiler 韌體、OS Loader、晶片及 iBridge 候選證據；只輸出 allowlist 欄位，不輸出序號/UUID；不代表實體 T2 認證或控制授權。
 - [CG-P08-002 Firmware 與硬體能力鑑別](docs/CG-P08-002-firmware-evidence.md)
+\n- [CG-P08-003 原始設定保存與安全復原](docs/CG-P08-003-native-restoration.md)\n
