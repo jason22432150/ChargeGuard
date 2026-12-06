@@ -56,27 +56,39 @@ final class OfflineDurableTransactionTests: XCTestCase {
 
     func testReopenAtPreparedDispatchedAcknowledgedCutsNeverReplays() throws {
         for cut in [OfflineWriterPhase.prepared, .dispatched, .acknowledged] {
-            let dir = try fixture(), id = UUID()
+            let dir = try fixture(), id = UUID(), requestID = UUID()
             do {
                 let c = try owner(dir, id: id, mode: .provisionNew)
-                let (h, data) = try input(c)
+                let (h, data) = try input(c, id: requestID)
                 let token = try c.prepare(data, on: h, now: 1)
                 if cut != .prepared { try c.dispatch(token, now: 1) }
                 if cut == .acknowledged { try c.acknowledge(token, succeeded: true, now: 1) }
                 XCTAssertEqual(c.diagnostics().phase, cut)
             }
             let file = dir.appendingPathComponent(OfflineTransactionStore.filename)
-            let bytes = try Data(contentsOf: file)
+            let bytesBeforeRecovery = try Data(contentsOf: file)
             let c = try owner(dir, id: id, mode: .reopenExisting)
-            XCTAssertEqual(c.diagnostics().phase, .reviewRequired)
-            XCTAssertTrue(c.diagnostics().writerHeld)
+            let expectedPhase: OfflineWriterPhase =
+                cut == .prepared ? .abortedBeforeDispatch : .reviewRequired
+            XCTAssertEqual(c.diagnostics().phase, expectedPhase)
+            XCTAssertEqual(c.diagnostics().writerHeld, cut != .prepared)
             XCTAssertEqual(c.diagnostics().admittedCount, 1)
             XCTAssertEqual(c.diagnostics().mockDispatchCount, 0)
-            let (h, data) = try input(c)
-            expect(.reviewRequired) { _ = try c.prepare(data, on: h, now: 1) }
+            let bytesAfterRecovery = try Data(contentsOf: file)
+            if cut == .prepared {
+                XCTAssertNotEqual(bytesAfterRecovery, bytesBeforeRecovery)
+                XCTAssertTrue(String(decoding: bytesAfterRecovery, as: UTF8.self)
+                    .contains("\"phase\":\"abortedBeforeDispatch\""))
+            } else {
+                XCTAssertEqual(bytesAfterRecovery, bytesBeforeRecovery)
+            }
+            let (h, data) = try input(c, id: requestID)
+            let expectedError: OfflineWriterError =
+                cut == .prepared ? .replay : .reviewRequired
+            expect(expectedError) { _ = try c.prepare(data, on: h, now: 1) }
             c.revokeAll()
-            XCTAssertTrue(c.diagnostics().writerHeld)
-            XCTAssertEqual(try Data(contentsOf: file), bytes)
+            XCTAssertEqual(c.diagnostics().writerHeld, cut != .prepared)
+            XCTAssertEqual(try Data(contentsOf: file), bytesAfterRecovery)
         }
     }
 
@@ -152,8 +164,20 @@ final class OfflineDurableTransactionTests: XCTestCase {
             XCTAssertEqual(c.diagnostics().admittedCount, 1)
             // The visible verified fixture checkpoint may survive the
             // injected failure. No power-loss persistence is inferred.
-            XCTAssertEqual(c.diagnostics().phase, phase == .verified ? .verified : .reviewRequired)
-            XCTAssertEqual(try Data(contentsOf: file), surviving)
+            let expectedPhase: OfflineWriterPhase =
+                phase == .verified ? .verified :
+                phase == .prepared ? .abortedBeforeDispatch : .reviewRequired
+            XCTAssertEqual(c.diagnostics().phase, expectedPhase)
+            XCTAssertEqual(c.diagnostics().writerHeld,
+                           phase == .dispatched || phase == .acknowledged)
+            let recoveredBytes = try Data(contentsOf: file)
+            if phase == .prepared {
+                XCTAssertNotEqual(recoveredBytes, surviving)
+                XCTAssertTrue(String(decoding: recoveredBytes, as: UTF8.self)
+                    .contains("\"phase\":\"abortedBeforeDispatch\""))
+            } else {
+                XCTAssertEqual(recoveredBytes, surviving)
+            }
         }
     }
 
@@ -341,10 +365,16 @@ final class OfflineDurableTransactionTests: XCTestCase {
             let c = try owner(dir, id: id, mode: .reopenExisting)
             XCTAssertEqual(c.diagnostics().admittedCount, 1)
             XCTAssertEqual(c.diagnostics().mockDispatchCount, 0)
-            XCTAssertEqual(c.diagnostics().phase, cut == .verified ? .verified : .reviewRequired)
-            XCTAssertEqual(c.diagnostics().writerHeld, cut != .verified)
+            let expectedPhase: OfflineWriterPhase =
+                cut == .prepared ? .abortedBeforeDispatch :
+                cut == .verified ? .verified : .reviewRequired
+            XCTAssertEqual(c.diagnostics().phase, expectedPhase)
+            XCTAssertEqual(c.diagnostics().writerHeld,
+                           cut == .dispatched || cut == .acknowledged)
             let (h, replay) = try input(c, id: requestID)
-            expect(cut == .verified ? .replay : .reviewRequired) {
+            let expectedError: OfflineWriterError =
+                cut == .prepared || cut == .verified ? .replay : .reviewRequired
+            expect(expectedError) {
                 _ = try c.prepare(replay, on: h, now: 1)
             }
             XCTAssertEqual(try Data(contentsOf: file), bytes)
