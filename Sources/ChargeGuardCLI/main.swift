@@ -41,7 +41,7 @@ if args.first == "--firmware-diagnose" {
     encoder.dateEncodingStrategy = .iso8601
     do {
         let report = FirmwareDiagnosticReport.collect()
-        try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data("\\n".utf8))
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data("\n".utf8))
         exit(0)
     } catch { fail("Unable to output firmware diagnostic report.", code: 1) }
 }

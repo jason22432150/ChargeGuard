@@ -144,15 +144,20 @@ public struct FirmwareEvidenceReader {
         self.capture = capture
     }
 
-    public func read(expectedModel: String?, now: Date = Date()) -> FirmwareEvidence {
+    public func read(expectedModel: String?) -> FirmwareEvidence {
         #if !os(macOS)
         return .init(status: .unsupportedPlatform, source: .none)
         #else
+        let data: Data
         do {
-            let data = try capture()
-            guard data.count <= Self.maximumOutputBytes else {
-                return .init(status: .invalidOutput, source: .systemProfiler)
-            }
+            data = try capture()
+        } catch {
+            return .init(status: .commandFailed, source: .none)
+        }
+        guard data.count <= Self.maximumOutputBytes else {
+            return .init(status: .invalidOutput, source: .systemProfiler)
+        }
+        do {
             let record = try Self.parse(data)
             guard let expectedModel, Self.validModel(expectedModel) else {
                 return .init(status: .identityIncomplete, source: .systemProfiler,

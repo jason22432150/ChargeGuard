@@ -128,7 +128,8 @@ final class FirmwareEvidenceTests: XCTestCase {
         XCTAssertEqual(reader("{bad json").read(expectedModel: "Mac14,10").status, .invalidOutput)
         let failed = FirmwareEvidenceReader(capture: { throw NSError(domain: "fixture", code: 1) })
             .read(expectedModel: "Mac14,10")
-        XCTAssertEqual(failed.status, .invalidOutput == .commandFailed ? .invalidOutput : .invalidOutput)
+        XCTAssertEqual(failed.status, .commandFailed)
+        XCTAssertEqual(failed.source, .none)
     }
 
     func testInvalidOptionalTypesAreRejected() {
