@@ -1,0 +1,62 @@
+# CG-P08-009 — Fixture Durable Replay Ledger
+
+狀態：規格已建立；實作尚未開始。
+日期：2026-12-06。
+前置任務：CG-P08-008（CI #87，Run ID `47615766936`，Attempt 1，成功）。
+
+## 1. 問題與目標
+
+目前 `RequestSecurityGate` 將已接受的 Request ID 保存在 process-local Set。Helper process restart 後，Set 會清空；相同 Request ID 因而可能再次被接受。這是已確認的 fixture 限制，不能作為 production replay defense。
+
+本任務建立 development/mock-only durable replay ledger，使已接受的 Request ID 在 Helper 重啟後仍不可重複使用，並保存 server-generated session ID、session generation 與遞增 logical sequence。
+
+## 2. 範圍與安全界線
+
+- 僅支援 macOS fixture / simulation，不建立 XPC production listener。
+- 不安裝 Helper、LaunchDaemon，不要求管理員權限，不修改系統設定。
+- 不連線 PowerUIAgent、不讀寫原生電池偏好設定、不執行實體充電控制。
+- Production authorization、physicalMachineVerified、executionAuthorized 必須維持 false。
+- 不把 fixture checksum、UID advisory lock 或 logical sequence 宣稱為防惡意竄改或硬體單調計數器。
+
+## 3. 設計要求
+
+1. 優先重用既有 `PrivateFileStorage` 的 directory-FD、`openat(O_NOFOLLOW)`、regular-file、owner、mode、link-count、atomic rename 與 fsync 保護。
+2. 使用固定 fixture lock file，`flock(LOCK_EX | LOCK_NB)` 必須在讀取 ledger 前取得，且持有至 ledger owner 結束。
+3. 只接受既有 0700 current-UID fixture directory；lock 與 checkpoint 檔案必須為 0600、current UID、regular file、link count 1。
+4. checkpoint 使用 canonical JSON、schema version、SHA-256 checksum 與明確最大檔案大小；未知 schema、checksum mismatch、格式錯誤、檔案不安全或容量超限一律 fail closed。
+5. 每次成功 admission 必須先原子持久化，再允許 RequestSecurityGate 呼叫 HelperService。若寫入結果不確定，該 gate 必須進入 fail-closed 狀態，不可執行 service。
+6. Request ID 永不淘汰；達到固定上限時拒絕新請求，不可清除舊 ID 以騰出空間。
+7. Helper restart 後產生新的 server-side session ID，session generation 遞增；logical sequence 跨 restart 持續遞增。
+8. Host binding 必須與 ledger 綁定；host mismatch 不可沿用舊紀錄。
+9. 使用者輸入、電池序號、hardware UUID、PID/EUID、簽章資料不得放入 replay ledger；只保存最少必要的 request identity、command、session、sequence、host binding 與時間。
+10. `RequestSecurityGate` 未配置 durable ledger 時，既有 process-local 行為必須維持相容；production scope 繼續 denied。
+
+## 4. 建議資料模型
+
+- Ledger：schemaVersion、ledgerID、hostBinding、sessionID、sessionGeneration、lastSequence、entries。
+- Entry：requestID、sessionID、sequence、command、acceptedAt。
+- Receipt：server-generated sessionID 與 sequence。
+- 容量初始上限：256 entries；實作前需確認 256 KiB checkpoint 上限足夠，否則調整並以測試固定界線。
+
+## 5. 測試與驗收
+
+- 接受一筆 request 後重建 ledger，舊 Request ID 仍被拒絕。
+- 新 session ID 不同、generation 遞增、logical sequence 延續。
+- RequestSecurityGate 必須在 durable admission 成功後才呼叫 service。
+- durable write 失敗、checkpoint corruption、schema mismatch、host mismatch、lock busy 時 fail closed。
+- 同一 fixture directory 的第二個 ledger owner 無法同時取得鎖。
+- 256 entries 後拒絕新 Request ID，且第一筆 ID 仍被辨識為 replay。
+- 檢查 lock/checkpoint 權限、owner、link count 與資料最小化。
+- 所有 production / physical-control flags 維持 false。
+- 新增獨立 CI step，並執行完整既有 CI；不得跳過既有 P03–P08 regression。
+
+## 6. 後續實作拆分
+
+- CG-P08-009-R01：建立 ledger codec、資料模型、fixture lock/store 與獨立單元測試。
+- CG-P08-009-R02：整合 RequestSecurityGate，保證 durable commit-before-dispatch 與 fail-closed。
+- CG-P08-009-R03：補齊 restart、corruption、capacity、host mismatch、cross-process 與 CI 回歸。
+- 任一修訂失敗時沿用 CG-P08-009 任務編號，增加 R 編號；不可跳過失敗 CI。
+
+## 7. Production 尚缺項目
+
+Fixture ledger 不等於 production replay defense。正式啟用前仍需 authenticated XPC code-signing enforcement、root-owned state directory、唯一 launchd daemon、可靠的跨程序 ownership、server-issued authenticated session nonce、client sequence validation、durable operation journal、真機故障復原演練與全部 physical-control gates。

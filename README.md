@@ -158,7 +158,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 軟體基礎 P05-001～010 CI #49 通過；實體控制未驗收 |
 | CG-P06 | 選單列、設定、在地化 | 軟體基礎 P06-001～010 CI #60 通過；實機 GUI 待驗收 |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 軟體回歸與開發版整合證據 CI #82 通過；GUI 人工與實機驗收仍待完成 |
-| CG-P08 | 原生控制研究與安全閘門 | P08-001～008 mock/唯讀基礎與 fixture ownership lock 已完成（CI #85/#86）；P08-008 R03 跨程序 regression 待 CI；production 與實機控制仍 denied |
+| CG-P08 | 原生控制研究與安全閘門 | P08-001～008 mock/唯讀基礎與 fixture ownership lock 已完成（CI #87）；P08-009 durable replay ledger 規格已建立，實作與測試尚未開始；production 與實機控制仍 denied |
 
 ## 研究來源與限制
 
@@ -291,4 +291,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P08-006 PowerUIAgent Native Target Adapter 邊界與 Mock Protocol](docs/CG-P08-006-native-target-adapter.md)：只有 mock protocol，沒有私有 API 或實機寫入。
 - [CG-P08-007 Native Target Registration / Readback / Restore 整合](docs/CG-P08-007-native-target-integration.md)：mock-only 整合與持久化 fail-closed 狀態機，沒有 PowerUIAgent 連線或真機寫入。
 - [CG-P08-008 Fixture Session OS Advisory Ownership Lock](docs/CG-P08-008-fixture-ownership-lock.md)：以 flock 限制 cooperating fixture sessions；不代表 production XPC lock。
+- [CG-P08-009 Fixture Durable Replay Ledger](docs/CG-P08-009-durable-replay-ledger.md)：定義跨 Helper restart 的 fixture replay protection、session generation 與 logical sequence；尚未實作。
 

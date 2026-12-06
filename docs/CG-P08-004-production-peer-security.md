@@ -40,7 +40,7 @@ Team ID 必須加引號；Apple DTS 曾記錄 Team ID 以數字開頭時，未�
 - Helper 的正式安裝、升級、移除、Team ID、launchd label、plist、signing/hardened runtime/entitlements 都尚未實作或決定。
 
 ## 5. Single-writer 與跨程序 ownership
-現有 `NSLock` 只保護單一 process/instance；OperationJournal、NativeRestorationCoordinator、ControlSessionCoordinator 尚無 OS 級 cross-process lock。RequestSecurityGate 的 requestID cache 只存在記憶體，Helper restart 後會清空；新增 characterization test 明確證明此限制。Production 不得沿用此 cache 當作 durable replay defense。
+現有 `NSLock` 只保護單一 process/instance；OperationJournal、NativeRestorationCoordinator、ControlSessionCoordinator 尚無 OS 級 cross-process lock。RequestSecurityGate 的 requestID cache 只存在記憶體，Helper restart 後會清空；CG-P08-009 已定義 fixture durable replay ledger 的後續規格，但尚未實作。Production 不得沿用此 cache 當作 durable replay defense。
 未來必須同時具備：
 1. launchd 對固定 service label 的單一 daemon lifecycle。
 2. root-owned private state directory（目錄 0700、檔案 0600、root owner、禁止 symlink/hardlink、不接受 user-controlled path）。
