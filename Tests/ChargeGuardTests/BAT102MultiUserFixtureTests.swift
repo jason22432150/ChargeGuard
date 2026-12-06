@@ -7,8 +7,8 @@ import ChargeGuardIPC
 // CG-P08-013-R01: deterministic, test-target-only BAT-102 event harness.
 // This is a synthetic policy model layered on the existing offline coordinator,
 // not an OS identity provider, transport adapter or production authorization.
-// All events are serialized by the test driver. Real races and durable reopen
-// are separate acceptance cases. No hardware, service or OS session access.
+// Event and mutation calls are serialized by the test driver or a shared
+// test-only gate in the concurrent cases. Durable reopen remains separate. No hardware, service or OS session access.
 private struct BAT102Peer: Hashable {
     let uid: UInt32
     let pid: UInt32
@@ -21,8 +21,13 @@ private struct BAT102Console: Equatable {
     let fresh: Bool
 }
 
+private struct BAT102Host: Equatable {
+    let id: UUID
+    let generation: UInt64
+}
+
 private enum BAT102FixtureError: Error, Equatable {
-    case denied, staleSession, reviewRequired
+    case denied, staleSession, reviewRequired, incompatibleVersion
 }
 
 private final class BAT102Fixture {
@@ -31,6 +36,9 @@ private final class BAT102Fixture {
         let console: BAT102Console
         let authorizationEpoch: UInt64
         let powerGeneration: UInt64
+        let host: BAT102Host
+        let serviceGeneration: UInt64
+        let protocolVersion: UInt16
         let connection: OfflineFixtureConnection
         let grant: OfflineSessionGrant
     }
@@ -45,6 +53,10 @@ private final class BAT102Fixture {
     private var epoch: UInt64 = 0
     private var sleeping = false
     private var powerGeneration: UInt64 = 0
+    private var host: BAT102Host
+    private var serviceGeneration: UInt64 = 1
+    private var serviceVersion: UInt16 = 2
+    private var hostTrusted = true
     private var sessions: [UUID: Session] = [:]
     private var pending: (token: OfflineWriterToken, session: Session)?
     private var preferences: [UInt32: String] = [:]
@@ -52,7 +64,9 @@ private final class BAT102Fixture {
     private(set) var now: TimeInterval = 0
 
     init(console: BAT102Console, allowlistedPeers: Set<BAT102Peer>,
-         authorizedUIDs: Set<UInt32> = []) throws {
+         authorizedUIDs: Set<UInt32> = [],
+         host: BAT102Host = BAT102Host(id: UUID(), generation: 1)) throws {
+        self.host = host
         self.console = console
         self.allowlistedPeers = allowlistedPeers
         self.authorizedUIDs = authorizedUIDs
@@ -113,13 +127,38 @@ private final class BAT102Fixture {
         if coordinator.diagnostics().phase == .abortedBeforeDispatch { pending = nil }
     }
 
+    // Synthetic generation changes only: no actual process restart or store reopen.
+    func restartService() {
+        serviceGeneration += 1
+        revokeAll()
+        console = BAT102Console(uid: nil, generation: console.generation + 1, fresh: false)
+    }
+
+    func changeServiceVersion(_ version: UInt16) {
+        guard version != serviceVersion else { return }
+        serviceVersion = version
+        serviceGeneration += 1
+        revokeAll()
+    }
+
+    // Untrusted/mismatched host evidence is a fault, not permission to adopt
+    // another host's identity. No reset API within this fixture lifetime.
+    func observeHost(_ observation: BAT102Host) {
+        guard observation != host else { return }
+        hostTrusted = false
+        revokeAll()
+    }
+
     private func allowed(_ peer: BAT102Peer) -> Bool {
-        !sleeping && console.fresh && console.uid == peer.uid &&
+        hostTrusted && !sleeping && console.fresh && console.uid == peer.uid &&
             allowlistedPeers.contains(peer) && authorizedUIDs.contains(peer.uid)
     }
 
-    func open(_ peer: BAT102Peer) throws -> Session {
+    func open(_ peer: BAT102Peer, protocolVersion: UInt16 = 2) throws -> Session {
         guard allowed(peer) else { throw BAT102FixtureError.denied }
+        guard protocolVersion == 2, serviceVersion == 2 else {
+            throw BAT102FixtureError.incompatibleVersion
+        }
         guard coordinator.diagnostics().phase != .reviewRequired else {
             throw BAT102FixtureError.reviewRequired
         }
@@ -128,7 +167,8 @@ private final class BAT102Fixture {
             let grant = try coordinator.open(connection, now: now)
             let session = Session(fixturePeerIdentity: peer, console: console,
                 authorizationEpoch: epoch, powerGeneration: powerGeneration,
-                connection: connection, grant: grant)
+                host: host, serviceGeneration: serviceGeneration,
+                protocolVersion: protocolVersion, connection: connection, grant: grant)
             sessions[grant.sessionID] = session
             return session
         } catch {
@@ -141,6 +181,8 @@ private final class BAT102Fixture {
         guard allowed(peer), session.fixturePeerIdentity == peer,
               session.console == console, session.authorizationEpoch == epoch,
               session.powerGeneration == powerGeneration,
+              session.host == host, session.serviceGeneration == serviceGeneration,
+              session.protocolVersion == 2, serviceVersion == 2,
               let current = sessions[session.grant.sessionID],
               current.connection === session.connection
         else { throw BAT102FixtureError.staleSession }
@@ -509,6 +551,149 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
             XCTAssertEqual(f.diagnostics().admittedCount, 1)
             XCTAssertEqual(f.targetRevision, 0)
             assertSafety(f, dispatches: dispatched ? 1 : 0)
+        }
+    }
+    // BAT102-AC-008/030 partial: synthetic host binding, not journal migration.
+    func testForeignHostAndChangedHostGenerationDenyMutation() throws {
+        let host = BAT102Host(id: UUID(), generation: 1)
+        let console = BAT102Console(uid: a.uid, generation: 1, fresh: true)
+        let first = try BAT102Fixture(console: console, allowlistedPeers: [a],
+                                      authorizedUIDs: [a.uid], host: host)
+        let second = try BAT102Fixture(console: console, allowlistedPeers: [a],
+                                       authorizedUIDs: [a.uid])
+        let old = try first.open(a)
+        let bytes = try first.request(old)
+        expectDenied(.staleSession) { _ = try second.prepare(bytes, session: old, peer: a) }
+        XCTAssertEqual(second.diagnostics().admittedCount, 0)
+        assertSafety(second, dispatches: 0)
+        let token = try first.prepare(bytes, session: old, peer: a)
+        first.observeHost(BAT102Host(id: host.id, generation: 2))
+        expectDenied(.staleSession) { try first.dispatch(token, peer: a) }
+        first.observeHost(host)
+        expectDenied(.denied) { _ = try first.open(a) }
+        XCTAssertEqual(first.diagnostics().phase, .abortedBeforeDispatch)
+        XCTAssertEqual(first.targetRevision, 0)
+        assertSafety(first, dispatches: 0)
+    }
+
+    func testHostMismatchAfterDispatchRetainsReview() throws {
+        let f = try fixture()
+        let old = try f.open(a)
+        let token = try f.prepare(f.request(old), session: old, peer: a)
+        try f.dispatch(token, peer: a)
+        f.observeHost(BAT102Host(id: UUID(), generation: 1))
+        XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+        XCTAssertTrue(f.diagnostics().writerHeld)
+        expectDenied(.denied) { _ = try f.open(a) }
+        try f.acknowledge(token)
+        XCTAssertNil(try f.confirm(token, matches: true))
+        XCTAssertEqual(f.targetRevision, 0)
+        assertSafety(f, dispatches: 1)
+    }
+
+    // BAT102-AC-022 partial: synthetic restart invalidates all old handles.
+    func testServiceGenerationRestartRequiresFreshHandshake() throws {
+        let f = try fixture()
+        let old = try f.open(a)
+        let id = UUID()
+        let bytes = try f.request(old, id: id)
+        _ = try f.prepare(bytes, session: old, peer: a)
+        f.restartService()
+        expectDenied(.denied) { _ = try f.open(a) }
+        f.setConsole(BAT102Console(uid: a.uid, generation: 2, fresh: true))
+        expectDenied(.staleSession) { _ = try f.prepare(bytes, session: old, peer: a) }
+        let fresh = try f.open(a)
+        XCTAssertNotEqual(old.serviceGeneration, fresh.serviceGeneration)
+        XCTAssertNotEqual(old.grant.sessionID, fresh.grant.sessionID)
+        XCTAssertNotEqual(old.grant.nonce, fresh.grant.nonce)
+        XCTAssertThrowsError(try f.prepare(f.request(fresh, id: id), session: fresh, peer: a)) {
+            XCTAssertEqual($0 as? OfflineWriterError, .replay)
+        }
+        XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+        XCTAssertEqual(f.targetRevision, 0)
+        assertSafety(f, dispatches: 0)
+    }
+
+    // BAT102-AC-031: explicit incompatible versions, never fallback.
+    func testServiceAndProtocolVersionMismatchRejectsAdmission() throws {
+        let f = try fixture()
+        for version: UInt16 in [0, 1, 3, UInt16.max] {
+            expectDenied(.incompatibleVersion) { _ = try f.open(a, protocolVersion: version) }
+        }
+        let old = try f.open(a)
+        let token = try f.prepare(f.request(old), session: old, peer: a)
+        f.changeServiceVersion(3)
+        expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+        expectDenied(.incompatibleVersion) { _ = try f.open(a) }
+        f.changeServiceVersion(2)
+        let fresh = try f.open(a)
+        XCTAssertNotEqual(old.grant.sessionID, fresh.grant.sessionID)
+        XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+        assertSafety(f, dispatches: 0)
+    }
+
+    // BAT102-AC-013/033: concurrent callers, serialized fixture event order.
+    // The lock is solely a test gate, not a new production coordinator.
+    private final class RaceGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let fixture: BAT102Fixture
+        private var failures: [String] = []
+        private var handoverAdmitted = false
+        init(_ fixture: BAT102Fixture) { self.fixture = fixture }
+
+        func dispatch(_ token: OfflineWriterToken, peer: BAT102Peer) {
+            lock.lock()
+            defer { lock.unlock() }
+            do { try fixture.dispatch(token, peer: peer) }
+            catch BAT102FixtureError.staleSession { }
+            catch { failures.append("dispatch: \(error)") }
+        }
+
+        func switchAndPrepare(_ peer: BAT102Peer) {
+            lock.lock()
+            defer { lock.unlock() }
+            fixture.setConsole(BAT102Console(uid: peer.uid, generation: 2, fresh: true))
+            do {
+                let session = try fixture.open(peer)
+                _ = try fixture.prepare(fixture.request(session), session: session, peer: peer)
+                handoverAdmitted = true
+            } catch BAT102FixtureError.reviewRequired { }
+            catch { failures.append("handover: \(error)") }
+        }
+
+        func snapshot() -> (Bool, [String]) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (handoverAdmitted, failures)
+        }
+    }
+
+    func testConcurrentSwitchAndDispatchNeverAdmitTwoWriters() throws {
+        let first = a, next = b
+        for _ in 0..<16 {
+            let f = try fixture()
+            let old = try f.open(first)
+            let token = try f.prepare(f.request(old), session: old, peer: first)
+            let gate = RaceGate(f)
+            DispatchQueue.concurrentPerform(iterations: 2) { index in
+                if index == 0 { gate.dispatch(token, peer: first) }
+                else { gate.switchAndPrepare(next) }
+            }
+            let (admitted, failures) = gate.snapshot()
+            XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
+            let state = f.diagnostics()
+            if admitted {
+                XCTAssertEqual(state.phase, .prepared)
+                XCTAssertEqual(state.admittedCount, 2)
+                assertSafety(f, dispatches: 0)
+            } else {
+                XCTAssertEqual(state.phase, .reviewRequired)
+                XCTAssertEqual(state.admittedCount, 1)
+                assertSafety(f, dispatches: 1)
+            }
+            XCTAssertTrue(state.writerHeld)
+            XCTAssertEqual(f.targetRevision, 0)
+            expectDenied(.staleSession) { try f.dispatch(token, peer: first) }
         }
     }
 }
