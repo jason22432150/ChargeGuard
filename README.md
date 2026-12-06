@@ -158,7 +158,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 軟體基礎 P05-001～010 CI #49 通過；實體控制未驗收 |
 | CG-P06 | 選單列、設定、在地化 | 軟體基礎 P06-001～010 CI #60 通過；實機 GUI 待驗收 |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 軟體回歸與開發版整合證據 CI #82 通過；GUI 人工與實機驗收仍待完成 |
-| CG-P08 | 原生控制研究與安全閘門 | P08-001～009 fixture/唯讀 regression 通過；P08-010 production session 設計 CI #94/#95/#97 通過；P08-011 離線候選原型 R01～R07 CI #98～#104 通過、R08 CI #105 通過；P08-012-R01 CI #106 通過、R02 CI #107 通過、R03 CI #108 通過；P08-013-R01 BAT-102 第一批 Mock 多使用者整合測試 CI #109 通過；P08-013-R02 初版 CI #110 Unit Tests 編譯失敗，根因為測試誤用診斷欄位；P08-013-R03 修正已提交，等待 CI；Production XPC、正式 Helper、簽署/安裝與實機控制仍 denied |
+| CG-P08 | 原生控制研究與安全閘門 | P08-001～009 fixture/唯讀 regression 通過；P08-010 production session 設計 CI #94/#95/#97 通過；P08-011 離線候選原型 R01～R07 CI #98～#104 通過、R08 CI #105 通過；P08-012-R01 CI #106 通過、R02 CI #107 通過、R03 CI #108 通過；P08-013-R01 CI #109 通過；P08-013-R02/R03 初版 CI #110/#111 先後發現測試編譯介面與崩潰恢復 checkpoint 預期未同步；P08-013-R04 修正已提交，等待 CI；Production XPC、正式 Helper、簽署/安裝與實機控制仍 denied |
 
 ## 研究來源與限制
 
@@ -305,3 +305,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P08-013-R02 BAT-102 Session Generation & Recovery Matrix](docs/CG-P08-013-R02-bat102-generation-recovery.md)：驗證預設拒絕授權、peer/console evidence、session generation、authorization epoch 與 durable restart recovery；保持 production transport 與硬體控制 disabled。
 
 - [CG-P08-013-R03 BAT-102 CI #110 Fixture Diagnostics Correction](docs/CG-P08-013-R03-ci110-fixture-diagnostics-correction.md)：修正測試 Fixture 誤用 OfflineWriterDiagnostics 欄位的編譯錯誤，不修改正式診斷 API。
+
+- [CG-P08-013-R04 BAT-102 SIGKILL Recovery Assertion Correction](docs/CG-P08-013-R04-ci111-sigkill-checkpoint-correction.md)：同步 SIGKILL 測試對 prepared 恢復後 Journal checkpoint 的預期，保留 dispatched/acknowledged 的位元組不變驗證。

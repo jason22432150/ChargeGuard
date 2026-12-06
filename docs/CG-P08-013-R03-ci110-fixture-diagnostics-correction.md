@@ -5,7 +5,7 @@
 - Branch: feat/cg-p08-013-r02-bat102-generation-recovery
 - Parent commit: a318d05c1f1e5e1a4112969a56e809775b53bd04
 - PR: #2 (stacked on PR #1; Draft / unmerged)
-- Status: correction committed; CI verification pending
+- Status: diagnostic-field correction compiled and all 10 new BAT-102 tests passed, but CI #111 found one stale durable SIGKILL checkpoint assertion; corrected in CG-P08-013-R04.
 
 ## CI failure evidence
 
@@ -31,13 +31,25 @@ This was a test-fixture API mismatch. The coordinator implementation and durable
 - Keep OfflineWriterDiagnostics and production diagnostic interfaces unchanged.
 - Preserve the original task implementation and recovery behavior; no test is deleted or weakened.
 
+## CI #111 result
+
+- Workflow: CG-P01 macOS read-only CI
+- Run: #111 / Run ID 47672481048 / Attempt 1
+- Commit SHA: e9fe364a8cd7e3c955f9ebfda90711e6230a0084
+- Build: Success
+- BAT102SessionGenerationRecoveryTests: 10 passed
+- Full Unit Tests: 582 executed, 1 failed
+- Failure: OfflineDurableTransactionTests.testSubprocessSIGKILLAtFourDurableCuts, line 380
+- Root cause: the test still required the checkpoint bytes to remain identical after a prepared-cut restart. Recovery correctly rewrote prepared to abortedBeforeDispatch, so the byte count changed from 427 to 437.
+- Correction: R04 asserts the rewritten terminal checkpoint for prepared, while dispatched/acknowledged/verified retain byte-for-byte expectations.
+
 ## Validation required
 
-- [ ] Swift build
+- [ ] R04 Swift build
 - [ ] Unit tests, including BAT102SessionGenerationRecoveryTests
 - [ ] OfflineDurableTransactionTests crash/reopen and fault-injection regression
 - [ ] Full CG-P01 macOS read-only CI workflow
-- [ ] Confirm production XPC / Helper / hardware execution remain disabled
+- [x] Confirm production XPC / Helper / hardware execution remain disabled
 
 ## Safety boundary
 
@@ -45,6 +57,6 @@ No production XPC, LaunchAgent, LaunchDaemon, privileged Helper, root operation,
 
 ## Next task
 
-CG-P08-013-R04 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
+CG-P08-013-R05 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
 
 Continue with background-session isolation, concurrent admission/busy behavior, per-session logout semantics, external-change conflict, event provenance and deterministic revoke/dispatch ordering. Keep production authorization and hardware execution denied.

@@ -377,7 +377,14 @@ final class OfflineDurableTransactionTests: XCTestCase {
             expect(expectedError) {
                 _ = try c.prepare(replay, on: h, now: 1)
             }
-            XCTAssertEqual(try Data(contentsOf: file), bytes)
+            let recoveredBytes = try Data(contentsOf: file)
+            if cut == .prepared {
+                XCTAssertNotEqual(recoveredBytes, bytes)
+                XCTAssertTrue(String(decoding: recoveredBytes, as: UTF8.self)
+                    .contains("\"phase\":\"abortedBeforeDispatch\""))
+            } else {
+                XCTAssertEqual(recoveredBytes, bytes)
+            }
             XCTAssertFalse(c.diagnostics().executionAuthorized)
         }
     }
