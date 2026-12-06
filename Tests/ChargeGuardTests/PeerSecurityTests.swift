@@ -4,6 +4,7 @@ import ChargeGuardIPC
 import ChargeGuardHelperCore
 #if os(macOS)
 import ChargeGuardXPC
+import Security
 #endif
 
 final class PeerSecurityTests: XCTestCase {
@@ -41,6 +42,36 @@ final class PeerSecurityTests: XCTestCase {
         XCTAssertNil(SigningIdentity(teamID: "ABCD123456", bundleID: "org..example"))
         XCTAssertEqual(PeerAuthorization.productionScope(), .denied)
     }
+    #if os(macOS)
+    func testCandidateXPCSigningRequirementsCompileForNumericTeamID() {
+        // Team IDs may begin with a digit. The generated requirement quotes
+        // the OU value so the Security requirement parser handles it safely.
+        let app = SigningIdentity(teamID: "1ABCD23456", bundleID: "org.example.chargeguard")!
+        let helper = SigningIdentity(teamID: "1ABCD23456", bundleID: "org.example.chargeguard.helper")!
+        for identity in [app, helper] {
+            var requirement: SecRequirement?
+            let status = SecRequirementCreateWithString(
+                identity.candidateRequirement as CFString, SecCSFlags(), &requirement)
+            XCTAssertEqual(status, errSecSuccess)
+            XCTAssertNotNil(requirement)
+        }
+        // Parsing a candidate requirement is not peer authentication.
+        XCTAssertEqual(PeerAuthorization.productionScope(), .denied)
+    }
+    #endif
+
+    func testReplayCacheIsProcessLocalAndProductionRemainsDenied() throws {
+        let clock = Clock()
+        let id = UUID(uuidString: "12345678-1234-1234-1234-123456789012")!
+        let data = try IPCRequestCodec.encode(IPCRequest(requestID: id, command: .getStatus))
+        XCTAssertTrue(gate(clock).handle(data, peer: host).ok)
+        // A new gate represents a helper process restart. The current test
+        // cache is intentionally memory-only; production must add durable
+        // session/sequence replay protection before enabling any write scope.
+        XCTAssertTrue(gate(clock).handle(data, peer: host).ok)
+        XCTAssertEqual(PeerAuthorization.productionScope(), .denied)
+    }
+
     func testScopeAndReplay() throws {
         let clock = Clock()
         let g = gate(clock)
