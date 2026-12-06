@@ -1,7 +1,10 @@
 #if os(macOS)
 import Foundation
 import CryptoKit
-import ChargeGuardCore
+
+public enum NativeHostArchitecture: String, Codable, Sendable {
+    case arm64, x86_64, unknown
+}
 
 public enum NativeRestorationPhase: String, Codable, Sendable {
     case captured, applyPrepared, applied, restorePrepared, restored, conflict
@@ -42,12 +45,12 @@ public struct NativeLimitPreferenceState: Codable, Equatable, Sendable {
 
 public struct NativeHostBinding: Codable, Equatable, Sendable {
     public let model: String
-    public let architecture: Architecture
+    public let architecture: NativeHostArchitecture
     public let osVersion: String
     public let osBuild: String
     public let firmwareVersion: String
 
-    public init?(model: String, architecture: Architecture, osVersion: String,
+    public init?(model: String, architecture: NativeHostArchitecture, osVersion: String,
                  osBuild: String, firmwareVersion: String) {
         guard Self.valid(model, maximum: 64, allowSpace: false),
               architecture != .unknown,
@@ -74,7 +77,7 @@ public struct NativeHostBinding: Codable, Equatable, Sendable {
         return value.utf8.allSatisfy { byte in
             (48...57).contains(byte) || (65...90).contains(byte) ||
             (97...122).contains(byte) || [44, 45, 46, 95].contains(byte) ||
-            (allowSpace && byte == 32)
+            (allowSpace && [32, 40, 41, 47, 58, 126].contains(byte))
         }
     }
 }
@@ -328,8 +331,8 @@ public final class NativeRestorationCoordinator {
         lock.lock()
         defer { lock.unlock() }
         try check(now)
-        guard var current = try Optional(requireRecord(snapshotID, phase: .captured)),
-              targetState.isValid, targetState != current.snapshot.originalState else {
+        var current = try requireRecord(snapshotID, phase: .captured)
+        guard targetState.isValid, targetState != current.snapshot.originalState else {
             throw NativeRestorationError.invalidState
         }
         try validateHost(host, current, now: now, acquiredAt: acquiredAt)
