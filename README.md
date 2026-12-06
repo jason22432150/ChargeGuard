@@ -287,4 +287,5 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P08-004 Production XPC 身分驗證與單一寫入者](docs/CG-P08-004-production-peer-security.md)：安全設計與 parser/mock regression，production XPC 仍 denied。
 - `swift run chargeguard-cli --controller-diagnose`：唯讀列出控制器狀態可觀測性、電源狀態矛盾與 capability evidence，不掃描第三方程序、不修改設定。
 - [CG-P08-005 電池控制器衝突偵測與能力隔離](docs/CG-P08-005-controller-conflicts.md)
+- [CG-P08-006 PowerUIAgent Native Target Adapter 邊界與 Mock Protocol](docs/CG-P08-006-native-target-adapter.md)：只有 mock protocol，沒有私有 API 或實機寫入。
 

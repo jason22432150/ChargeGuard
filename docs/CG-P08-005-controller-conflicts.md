@@ -76,4 +76,4 @@ PowerSourceObservation：
 - 所有寫入、控制及復原能力仍未實作；P08-004 的 production XPC security 模型尚未落地。
 
 ## 7. 下一步 CG-P08-006
-在衝突分類與 capability isolation 已建立後，設計 PowerUIAgent native target adapter 的獨立邊界及 mock-only protocol。先定義 target registration/readback/restore 三個分離能力、錯誤分類、版本/firmware gate、原始值 ownership 和 service restart 行為。只允許 fixture/mock 驗證，不連接 PowerUIAgent、不寫入真機、不安裝 Helper。實機 adapter 只有在後續 XPC、single-writer、restore 及明確授權 gate 全部完成後才能研究啟用。
+已由 `docs/CG-P08-006-native-target-adapter.md` 接續：建立獨立 adapter boundary 與 mock-only protocol，production adapter 仍不存在。
