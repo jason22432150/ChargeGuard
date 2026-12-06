@@ -1,6 +1,6 @@
 # CG-P08-009 — Fixture Durable Replay Ledger
 
-狀態：R01 規格定義完成（CI #88）；R02 核心完成（CI #89）；R03 CI #90 為測試編譯錯誤；R04 CI #91 為 Python subprocess 測試執行失敗；R05 已修正並通過完整 CI #92。原有 Fixture 回歸通過；R07 owner-level storage fault 修正已提交，待 CI；Production 尚未實作。
+狀態：R01 規格定義完成（CI #88）；R02 核心完成（CI #89）；R03 CI #90 為測試編譯錯誤；R04 CI #91 為 Python subprocess 測試執行失敗；R05 已修正並通過完整 CI #92。原有 Fixture 回歸通過；R07 owner-level storage fault 修正通過 CI #96；Production 尚未實作。
 日期：2026-12-06。
 前置任務：CG-P08-008（CI #87，Run ID `47615766936`，Attempt 1，成功）。
 
@@ -119,4 +119,9 @@ Fixture ledger 不等於 production replay defense。正式啟用前仍需 authe
 - Regression：internal-only seam 在實際 rename 成功之後、directory fsync 之前回報 commitUncertain。這是故障注入，不是真實 fsync syscall 故障或 power-loss 測試。無法由 IPC 或公開 initializer 觸發；預設仍執行真實 fsync。確認後續 gate/direct admission 不可覆寫新 checkpoint；受控重開後保留 surviving ID/sequence。
 - Regression：未知 schema、oversized checkpoint 不可重建或覆寫；256-entry checkpoint 不超過既有上限。Gate failure response 與 audit 無 accepted event 驗證拒絕 admission；現有 immutable mock service 未加入獨立 executor spy。
 - Fixture owner latch 只在該 object lifetime 生效；重開會重新驗證可讀 checkpoint、輪替 session、保留已存在的 ID。不能證明 checkpoint 是最新版本，不能宣稱抵抗刪檔、惡意 rollback、實體斷電、同 UID 敵對程序或真正 daemon crash。Production persistent fault/review 與跨檔案交易一致性仍未實作。
-- 本次修改待完整 CI 與既有專用 DurableRequestReplayLedgerTests step 驗證；不新增 dependency、不變更系統權限，不安裝 Helper 或開放硬體控制。
+- 完整 CI #96 與既有專用 DurableRequestReplayLedgerTests step 通過；不新增 dependency、不變更系統權限，不安裝 Helper 或開放硬體控制。
+
+
+## R07 驗收紀錄
+
+Commit `bc0db5ee117394bfd69f37284c80be6e6d6f4b59`，CI #96 / Run ID `47630732249` / Attempt 1 / Success，main push，CG-P01 macOS read-only CI。57 steps success；516 XCTest methods，0 failures；新增三項測試及專用 ledger regression 成功。Owner lifetime fault latch 已驗收；production persistent recovery、實際 fsync 故障、斷電與真實 daemon crash 未驗證。P08-010-R03 可接續離線設計審查。
