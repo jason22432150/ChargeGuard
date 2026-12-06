@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import CryptoKit
+import Darwin
 
 public enum NativeTargetSessionPhase: String, Codable, Sendable {
     case captured
@@ -34,6 +35,7 @@ public enum NativeTargetSessionError: Error, Equatable, Sendable {
     case readbackMismatch
     case staleObservation
     case storageFailure
+    case ownerBusy
 }
 
 public struct NativeTargetAcknowledgementEvidence: Codable, Equatable, Sendable {
@@ -106,14 +108,17 @@ public struct NativeTargetSessionStatus: Encodable, Sendable {
     public let reviewRequired: Bool
     public let ownerSessionID: UUID?
     public let simulationOnly = true
+    public let fixtureAdvisoryLockHeld: Bool
     public let crossProcessOwnershipEnforced = false
     public let productionAdapterAvailable = false
     public let physicalMachineVerified = false
     public let executionAuthorized = false
 
-    fileprivate init(record: NativeTargetSessionRecord?, reviewRequired: Bool) {
+    fileprivate init(record: NativeTargetSessionRecord?, reviewRequired: Bool,
+                      fixtureAdvisoryLockHeld: Bool) {
         self.record = record
         self.reviewRequired = reviewRequired
+        self.fixtureAdvisoryLockHeld = fixtureAdvisoryLockHeld
         ownerSessionID = record?.ownerSessionID
     }
 }
@@ -249,6 +254,69 @@ private enum NativeTargetSessionCodec {
     }
 }
 
+// Kernel-managed advisory lock for cooperating fixture sessions. This is not
+// the production root-owned Helper lock or an authenticated XPC boundary.
+private final class NativeTargetSessionOwnershipLock {
+    private static let filename = ".native-target-session.lock"
+    private let descriptor: Int32
+
+    init(directoryURL: URL) throws {
+        guard directoryURL.isFileURL else { throw NativeTargetSessionError.storageFailure }
+        let directory = Darwin.open(directoryURL.path,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw NativeTargetSessionError.storageFailure }
+        defer { Darwin.close(directory) }
+
+        var directoryInfo = stat()
+        guard fstat(directory, &directoryInfo) == 0,
+              directoryInfo.st_uid == geteuid(),
+              (directoryInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              (directoryInfo.st_mode & 0o7777) == 0o700 else {
+            throw NativeTargetSessionError.storageFailure
+        }
+
+        var fd = openat(directory, Self.filename,
+            O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        let created = fd >= 0
+        if fd < 0 && errno == EEXIST {
+            fd = openat(directory, Self.filename, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard fd >= 0 else { throw NativeTargetSessionError.storageFailure }
+
+        if created && fchmod(fd, mode_t(0o600)) != 0 {
+            Darwin.close(fd)
+            throw NativeTargetSessionError.storageFailure
+        }
+
+        var fileInfo = stat()
+        guard fstat(fd, &fileInfo) == 0,
+              (fileInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              fileInfo.st_uid == geteuid(),
+              (fileInfo.st_mode & 0o7777) == 0o600,
+              fileInfo.st_nlink == 1 else {
+            Darwin.close(fd)
+            throw NativeTargetSessionError.storageFailure
+        }
+
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let failure = errno
+            Darwin.close(fd)
+            if failure == EWOULDBLOCK || failure == EAGAIN {
+                throw NativeTargetSessionError.ownerBusy
+            }
+            throw NativeTargetSessionError.storageFailure
+        }
+        descriptor = fd
+    }
+
+    var isHeld: Bool { descriptor >= 0 }
+
+    deinit {
+        _ = flock(descriptor, LOCK_UN)
+        Darwin.close(descriptor)
+    }
+}
+
 private final class NativeTargetSessionStore {
     private static let filename = "native-target-session.json"
     private let storage: PrivateFileStorage
@@ -272,6 +340,7 @@ private final class NativeTargetSessionStore {
 // The persisted owner ID is an audit/continuity marker, not a cross-process lock.
 public final class NativeTargetRestorationSession {
     private let lock = NSLock()
+    private let ownershipLock: NativeTargetSessionOwnershipLock
     private let store: NativeTargetSessionStore
     private let restoration: NativeRestorationCoordinator
     private let adapter: any NativeTargetAdapter
@@ -297,6 +366,7 @@ public final class NativeTargetRestorationSession {
               !descriptor.productionAvailable, !descriptor.executionAuthorized else {
             throw NativeTargetSessionError.adapterUnavailable
         }
+        ownershipLock = try NativeTargetSessionOwnershipLock(directoryURL: directoryURL)
         store = try NativeTargetSessionStore(directoryURL: directoryURL)
         restoration = try NativeRestorationCoordinator(directoryURL: directoryURL,
                                                         simulationAllowed: simulationAllowed)
@@ -332,7 +402,8 @@ public final class NativeTargetRestorationSession {
     public func status() -> NativeTargetSessionStatus {
         lock.lock()
         defer { lock.unlock() }
-        return .init(record: record, reviewRequired: reviewRequired)
+        return .init(record: record, reviewRequired: reviewRequired,
+                     fixtureAdvisoryLockHeld: ownershipLock.isHeld)
     }
 
     private func check(_ now: TimeInterval) throws {

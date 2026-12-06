@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import Darwin
 @testable import ChargeGuardHelperCore
 
 #if os(macOS)
@@ -52,6 +53,7 @@ final class NativeTargetRestorationSessionTests: XCTestCase {
         }
         let status = session.status()
         XCTAssertTrue(status.simulationOnly)
+        XCTAssertTrue(status.fixtureAdvisoryLockHeld)
         XCTAssertFalse(status.crossProcessOwnershipEnforced)
         XCTAssertFalse(status.productionAdapterAvailable)
         XCTAssertFalse(status.physicalMachineVerified)
@@ -61,32 +63,34 @@ final class NativeTargetRestorationSessionTests: XCTestCase {
     func testIntegratedRegistrationIndependentReadbackAndExactRestore() throws {
         let root = try fixture()
         let adapter = self.adapter()
-        let session = try makeSession(root, adapter)
+        do {
+            let session = try makeSession(root, adapter)
+            let snapshot = try session.capture(host: host, now: 0)
+            XCTAssertEqual(session.status().record?.snapshotID, snapshot.id)
+            XCTAssertEqual(session.status().record?.phase, .captured)
+            XCTAssertTrue(session.status().fixtureAdvisoryLockHeld)
 
-        let snapshot = try session.capture(host: host, now: 0)
-        XCTAssertEqual(session.status().record?.snapshotID, snapshot.id)
-        XCTAssertEqual(session.status().record?.phase, .captured)
+            _ = try session.prepareRegistration(targetState: target, host: host, now: 1)
+            let registrationAck = try session.registerPrepared(now: 2)
+            XCTAssertEqual(registrationAck.operation, .registerTarget)
+            XCTAssertEqual(registrationAck.sequence, 1)
+            XCTAssertEqual(session.status().record?.phase, .registrationAcknowledged)
+            XCTAssertEqual(session.status().record?.acknowledgement?.sequence, 1)
 
-        _ = try session.prepareRegistration(targetState: target, host: host, now: 1)
-        let registrationAck = try session.registerPrepared(now: 2)
-        XCTAssertEqual(registrationAck.operation, .registerTarget)
-        XCTAssertEqual(registrationAck.sequence, 1)
-        XCTAssertEqual(session.status().record?.phase, .registrationAcknowledged)
-        XCTAssertEqual(session.status().record?.acknowledgement?.sequence, 1)
+            let applied = try session.confirmRegistration(now: 3)
+            XCTAssertEqual(applied.phase, .applied)
+            XCTAssertEqual(applied.lastReadbackSequence, registrationAck.sequence)
+            _ = try session.observeCurrent(now: 4)
 
-        let applied = try session.confirmRegistration(now: 3)
-        XCTAssertEqual(applied.phase, .applied)
-        XCTAssertEqual(applied.lastReadbackSequence, registrationAck.sequence)
-        _ = try session.observeCurrent(now: 4)
-
-        _ = try session.prepareRestore(now: 5)
-        let restoreAck = try session.restorePrepared(now: 6)
-        XCTAssertEqual(restoreAck.operation, .restoreOriginalTarget)
-        XCTAssertEqual(restoreAck.sequence, 2)
-        let restored = try session.confirmRestore(now: 7)
-        XCTAssertEqual(restored.phase, .restored)
-        XCTAssertEqual(restored.lastReadbackSequence, restoreAck.sequence)
-        XCTAssertFalse(session.status().reviewRequired)
+            _ = try session.prepareRestore(now: 5)
+            let restoreAck = try session.restorePrepared(now: 6)
+            XCTAssertEqual(restoreAck.operation, .restoreOriginalTarget)
+            XCTAssertEqual(restoreAck.sequence, 2)
+            let restored = try session.confirmRestore(now: 7)
+            XCTAssertEqual(restored.phase, .restored)
+            XCTAssertEqual(restored.lastReadbackSequence, restoreAck.sequence)
+            XCTAssertFalse(session.status().reviewRequired)
+        }
 
         let finalReadback = try adapter.readTarget(host: host, now: 8)
         XCTAssertEqual(finalReadback.preferenceState, original)
@@ -119,23 +123,25 @@ final class NativeTargetRestorationSessionTests: XCTestCase {
     func testEveryUnfinishedCheckpointRequiresReviewAfterRestart() throws {
         for boundary in 0...5 {
             let root = try fixture()
-            let adapter = self.adapter()
-            let active = try makeSession(root, adapter)
-            _ = try active.capture(host: host, now: 0)
-            if boundary >= 1 {
-                _ = try active.prepareRegistration(targetState: target, host: host, now: 1)
-            }
-            if boundary >= 2 {
-                _ = try active.registerPrepared(now: 2)
-            }
-            if boundary >= 3 {
-                _ = try active.confirmRegistration(now: 3)
-            }
-            if boundary >= 4 {
-                _ = try active.prepareRestore(now: 4)
-            }
-            if boundary >= 5 {
-                _ = try active.restorePrepared(now: 5)
+            do {
+                let adapter = self.adapter()
+                let active = try makeSession(root, adapter)
+                _ = try active.capture(host: host, now: 0)
+                if boundary >= 1 {
+                    _ = try active.prepareRegistration(targetState: target, host: host, now: 1)
+                }
+                if boundary >= 2 {
+                    _ = try active.registerPrepared(now: 2)
+                }
+                if boundary >= 3 {
+                    _ = try active.confirmRegistration(now: 3)
+                }
+                if boundary >= 4 {
+                    _ = try active.prepareRestore(now: 4)
+                }
+                if boundary >= 5 {
+                    _ = try active.restorePrepared(now: 5)
+                }
             }
 
             let restarted = try makeSession(root, self.adapter())
@@ -221,10 +227,58 @@ final class NativeTargetRestorationSessionTests: XCTestCase {
         XCTAssertEqual(readback.preferenceState, original)
     }
 
-    func testCorruptSessionCheckpointIsRejected() throws {
+    func testFixtureOwnershipLockRejectsSecondSessionUntilFirstReleases() throws {
+        let root = try fixture()
+        var first: NativeTargetRestorationSession? = try makeSession(root, self.adapter())
+        XCTAssertTrue(first?.status().fixtureAdvisoryLockHeld == true)
+
+        XCTAssertThrowsError(try makeSession(root, self.adapter())) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .ownerBusy)
+        }
+
+        first = nil
+        let second = try makeSession(root, self.adapter())
+        XCTAssertTrue(second.status().fixtureAdvisoryLockHeld)
+    }
+
+    func testOwnershipLockFileIsPrivateAndRejectsSymlinkAndHardlink() throws {
         let root = try fixture()
         let active = try makeSession(root, self.adapter())
-        _ = try active.capture(host: host, now: 0)
+        let lockURL = root.appendingPathComponent(".native-target-session.lock")
+        var info = stat()
+        XCTAssertEqual(lstat(lockURL.path, &info), 0)
+        XCTAssertEqual(info.st_uid, geteuid())
+        XCTAssertEqual(info.st_nlink, 1)
+        XCTAssertEqual(info.st_mode & 0o7777, mode_t(0o600))
+        XCTAssertTrue(active.status().fixtureAdvisoryLockHeld)
+
+        let symlinkRoot = try fixture()
+        let victim = symlinkRoot.appendingPathComponent("victim")
+        try Data([1]).write(to: victim)
+        try FileManager.default.createSymbolicLink(atPath:
+            symlinkRoot.appendingPathComponent(".native-target-session.lock").path,
+            withDestinationPath: victim.path)
+        XCTAssertThrowsError(try makeSession(symlinkRoot, self.adapter())) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .storageFailure)
+        }
+
+        let hardlinkRoot = try fixture()
+        let source = hardlinkRoot.appendingPathComponent("source")
+        try Data([2]).write(to: source)
+        XCTAssertEqual(chmod(source.path, mode_t(0o600)), 0)
+        try FileManager.default.linkItem(at: source,
+            to: hardlinkRoot.appendingPathComponent(".native-target-session.lock"))
+        XCTAssertThrowsError(try makeSession(hardlinkRoot, self.adapter())) {
+            XCTAssertEqual($0 as? NativeTargetSessionError, .storageFailure)
+        }
+    }
+
+    func testCorruptSessionCheckpointIsRejected() throws {
+        let root = try fixture()
+        do {
+            let active = try makeSession(root, self.adapter())
+            _ = try active.capture(host: host, now: 0)
+        }
         let checkpoint = root.appendingPathComponent("native-target-session.json")
         let bytes = try Data(contentsOf: checkpoint)
         try Data(bytes.dropLast()).write(to: checkpoint)

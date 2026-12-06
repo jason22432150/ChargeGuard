@@ -323,6 +323,8 @@ jobs:
         run: swift test --skip-build --filter 'NativeTargetAdapterTests'
       - name: P08 integrated native target registration and restoration (mock only)
         run: swift test --skip-build --filter 'NativeTargetRestorationSessionTests|NativeRestorationCoordinatorTests|NativeTargetAdapterTests'
+      - name: P08 fixture session advisory ownership lock regression
+        run: swift test --skip-build --filter 'NativeTargetRestorationSessionTests'
       - name: P04 mock charging transaction regression
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression
