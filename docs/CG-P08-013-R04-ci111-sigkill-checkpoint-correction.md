@@ -5,7 +5,7 @@
 - Branch: feat/cg-p08-013-r02-bat102-generation-recovery
 - Parent commit: e9fe364a8cd7e3c955f9ebfda90711e6230a0084
 - PR: #2 (stacked on PR #1; Draft / unmerged)
-- Status: test correction committed; CI verification pending
+- Status: test correction verified — CG-P01 macOS read-only CI #112 / Run ID 47672754494 / Attempt 1 / Success.
 
 ## CI failure evidence
 
@@ -31,13 +31,22 @@ That expectation is no longer correct for the prepared cut: the recovery code co
 - For verified, retain the byte-for-byte unchanged assertion and terminal verified state.
 - Do not weaken crash recovery, replay protection, fault injection or execution-denial checks.
 
-## Validation required
+## CI #112 evidence
 
-- [ ] Swift build
-- [ ] Full Unit Tests
-- [ ] Offline durable transaction crash/reopen and fault-injection regression
-- [ ] Full CG-P01 macOS read-only CI workflow
-- [ ] Confirm production XPC / Helper / hardware execution remain disabled
+- Commit SHA: 24702538f6a8eafdd390dd87f9268efa980656d7
+- Build: Success
+- Unit Tests: Success (582 tests)
+- Mock / read-only smoke tests: Success
+- P02–P07 required regression steps: Success
+- Workflow conclusion: Success
+
+## Validation
+
+- [x] Swift build
+- [x] Full Unit Tests
+- [x] Offline durable transaction crash/reopen and fault-injection regression
+- [x] Full CG-P01 macOS read-only CI workflow
+- [x] Confirm production XPC / Helper / hardware execution remain disabled
 
 ## Safety boundary
 
@@ -45,6 +54,6 @@ No production XPC, LaunchAgent, LaunchDaemon, privileged Helper, root operation,
 
 ## Next task
 
-CG-P08-013-R05 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
+CG-P08-013-R06 — BAT-102 Remaining Event, Concurrency & Ownership Regressions
 
 Continue with background-session isolation, concurrent admission/busy behavior, per-session logout semantics, external-change conflict, event provenance and deterministic revoke/dispatch ordering. Keep production authorization and hardware execution denied.
