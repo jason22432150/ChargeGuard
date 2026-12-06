@@ -1,10 +1,10 @@
 # CG-P08-011 — Offline Session Protocol Prototype
-日期：2026-12-06。前置 P08-010-R03，Commit `e5f924e49999bd9347ca2ac7de673db3a528590f`，CI #97 / Run ID `47631811797` / Attempt 1 / Success。R01 通過 CI #98（Run ID `47632658920` / Attempt 1 / Success，Commit `b380c082f1ba430e1d95fe05822622cec6e64f04`）；58 steps success，526 XCTest methods、0 failures。R02 通過 CI #99（Run ID `47634801142` / Attempt 1 / Success，Commit `55920a7e6829d980ecc5fc0f7648a6e1cd8d0fdd`）；59 steps success，536 XCTest methods、0 failures。R03 實作提交待 CI。
+日期：2026-12-06。前置 P08-010-R03，Commit `e5f924e49999bd9347ca2ac7de673db3a528590f`，CI #97 / Run ID `47631811797` / Attempt 1 / Success。R01 通過 CI #98（Run ID `47632658920` / Attempt 1 / Success，Commit `b380c082f1ba430e1d95fe05822622cec6e64f04`）；58 steps success，526 XCTest methods、0 failures。R02 通過 CI #99（Run ID `47634801142` / Attempt 1 / Success，Commit `55920a7e6829d980ecc5fc0f7648a6e1cd8d0fdd`）；59 steps success，536 XCTest methods、0 failures。R03 通過 CI #100（Run ID `47635687608` / Attempt 1 / Success，Commit `a04bd81233a7bcaac1a6922dc2840aa418d88596`）；60 steps success，547 XCTest methods、0 failures。R04 持久化交易第一批實作待 CI。
 
 ## 範圍與子任務
 - R01：獨立 v2 request/reply codec、closed grammar、canonical typed intent、golden/negative vectors、v1 isolation（CI #98 通過）。
 - R02：mock session admission、fresh nonce/connection binding、sequence exhaustion、expiry/rate/capacity（S02 離線範圍 CI #99 通過）。
-- R03：mock single-writer coordinator、revocation race、executor spy（S03）。
+- R03：mock single-writer coordinator、revocation race、executor spy（S03 離線範圍 CI #100 通過）。
 - R04：offline durable transaction / crash cuts（S04），不選定 production store。
 - R05：offline recovery lookup 與整合驗收（S05）。
 上述為五項離線原型任務；若失敗需沿用目前任務並增加 revision，後續編號以實際進度更新。S06–S10 仍不在本任務。Production 全部 denied，沒有 XPC listener、root Helper、SMAppService、native writes 或新 dependency。
@@ -49,3 +49,14 @@ OfflineIPCCodecTests 包含 10 test methods，涵蓋 V01–V10 codec 部分：al
 - 準備 -> dispatch -> ACK -> independent synthetic readback -> verified；ACK alone 不回報成功，readback mismatch/ACK failure/out-of-order readback 進 reviewRequired。匹配 exact token object（非 UUID）才可提交 synthetic evidence。成功 reply 使用 R01 correlation，無物理授權。
 - revoke/close/expiry 在 handoff 前可證明尚未交付，保留已使用 ID 並釋放 writer；handoff 後進 reviewRequired、保留 writer，late ACK/readback 只留在原 operation、不得清除 review 或再次 dispatch。沒有 reset/recovery mutation API。Clock fault 拒絕所有新 admission；尚未實作真正 OS event、真機 readback、executor timeout、persistent recovery 或 production authorization。
 - 新增 11 XCTest methods：two connections、busy and same-session pending、revoke-before-dispatch/dispatch-before-revoke、late evidence、denied=0 spy、ACK/readback failure、out-of-order、expiry/close、clock regression、實際 concurrentPerform prepare/race、global cap/replay。新增專用 CI step，完整回歸保留。R02 CI #99 536 tests success；R03 尚待本次 CI。下一步 R04 offline durable transaction/crash cuts，不自行選定 production store。
+
+
+## R04 — Offline durable transaction / controlled reopen
+
+R03 CI #100 成功，兩項 concurrentPerform 競態 regression 已核對實際 log。R04 增加 opt-in durable fixture 模式；原 R03 in-memory initializer 保留相容性。使用既有 PrivateFileStorage / FixtureDirectoryAdvisoryLock，固定 .offline-transactions.lock / offline-transactions.json；只支援 current-UID 0700 私有目錄與 0600 單一 regular checkpoint，不接 IPC path。由可信 fixture harness 明確 provisionNew 或 reopenExisting，並供應 expectedStoreID；reopen 缺檔/錯 ID/未知 schema/checksum/容量/損毀拒絕，不自動初始化。明確 provisioning 不是防刪檔或 anti-rollback proof；無獨立 freshness/host proof，不能自動用於 production。
+
+- 單一 canonical JSON checkpoint 以 SHA-256 checksum、256 KiB、256 entries、連續 ordinal、唯一 requestID、typed intent digest 重算、phase/evidence invariant 保護。只保存 mock scenario 與固定 synthetic-baseline-v1 snapshot（不是原生電池設定或真實 restoration snapshot）；nonce/raw IPC 不落盤。無跨檔案交易假設。
+- prepare 在 volatile sequence commit 前保存同一 record 的 request ID/intent/snapshot；dispatch marker 持久化後才 increment counter spy；ACK、readback/verified 持久化後才回覆 mockCompleted。每次 save 先比對最後確認 bytes，遺失或外部變動拒絕覆寫；不是 race-proof 同 UID 保護。儲存失敗鎖存 owner、撤銷 sessions，後續拒絕寫入或 handoff。
+- Revocation pre-dispatch 先保存 abortedBeforeDispatch；dispatch 後保存 reviewRequired；late evidence 只補原交易不解除 review。Reopen prepared/dispatched/acknowledged/reviewRequired 一律阻擋 mutation，保留原 checkpoint，不重建 callback token、不重播；verified/aborted 歷史 ID 保留。此處「verified」僅為已存在可讀的 synthetic terminal checkpoint，不證明真實 fsync 或物理結果。
+- 7 個新增 XCTest：explicit provision/reopen/lock、B/C/D controlled reopen cuts、terminal replay、B/C/D/E post-rename uncertainty injection、缺檔與外部改動、privacy/late evidence、unknown schema/oversize。復原測試為 object teardown/reopen；注入發生於實際 rename 後 directory fsync 前，不是真正 syscall failure 或 power loss。尚未做真正 subprocess SIGKILL、容量 256 的 durable 邊界與 orphan/semantic tamper 完整負向矩陣、原生 snapshot、persistent fault witness；列為 R04 尚未驗收條件，優先下一修訂補測，不得直接視 S04 全通過。
+- 本次使用單一檔案 fixture storage，不選定 production engine、root directory、rollback policy 或正式 recovery owner policy。R05 原訂 recovery lookup 需待 R04 剩餘驗收完成；若 R04 需追加修訂，沿用 CG-P08-011 並順延 recovery 修訂編號。所有 production flags false。

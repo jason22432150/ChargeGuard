@@ -4,10 +4,10 @@ import ChargeGuardIPC
 
 enum OfflineWriterError: Error, Equatable, Sendable {
     case wrongCommand, busy, reviewRequired, replay, capacity
-    case staleOperation, invalidPhase
+    case staleOperation, invalidPhase, storageFailure, ownerBusy
 }
 
-enum OfflineWriterPhase: String, Equatable, Sendable {
+enum OfflineWriterPhase: String, Codable, Equatable, Sendable {
     case idle, prepared, dispatched, acknowledged, verified, abortedBeforeDispatch, reviewRequired
 }
 
@@ -25,6 +25,8 @@ struct OfflineWriterDiagnostics: Equatable, Sendable {
     let acknowledgementObserved: Bool
     let readbackObserved: Bool
     let clockFaultLatched: Bool
+    let storageFaultLatched: Bool
+    let durableFixture: Bool
     var executionAuthorized: Bool { false }
     var productionAvailable: Bool { false }
 }
@@ -38,7 +40,7 @@ private struct OfflineMockExecutorSpy {
 
 // Owns its private SessionManager. All coordinator APIs serialize in the
 // same lock (coordinator -> manager only); no external callback under lock.
-// In-memory state only: R04 must replace admission with durable preparation.
+// Optional explicit durable fixture store; legacy in-memory tests remain isolated.
 final class OfflineSingleWriterCoordinator: @unchecked Sendable {
     static let maximumAdmissions = 256
 
@@ -57,26 +59,74 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
     private var lastPhase: OfflineWriterPhase = .idle
     private var usedIDs = Set<UUID>()
     private var spy = OfflineMockExecutorSpy()
+    private let store: OfflineTransactionStore?
+    private var storageFault = false
+    private var recoveredReview = false
 
     init(simulationAllowed: Bool = false) throws {
         sessions = try OfflineSessionManager(simulationAllowed: simulationAllowed)
+        store = nil
+    }
+
+    // Explicit fixture provisioning or reopen; never a missing-file fallback.
+    init(simulationAllowed: Bool, directory: URL, expectedStoreID: UUID,
+         mode: OfflineStoreMode, faultAt: OfflineWriterPhase? = nil) throws {
+        sessions = try OfflineSessionManager(simulationAllowed: simulationAllowed)
+        let opened = try OfflineTransactionStore(directory: directory,
+            expectedStoreID: expectedStoreID, mode: mode, faultAt: faultAt)
+        store = opened
+        usedIDs = Set(opened.entries.map { $0.requestID })
+        if let last = opened.entries.last {
+            recoveredReview = !last.terminal
+            lastPhase = recoveredReview ? .reviewRequired : last.phase
+        }
+        // No recovered callback token or executor handoff is constructed.
+    }
+
+    private func latchStorageFault() {
+        storageFault = true
+        sessions.revokeAll()
+        if var operation = active {
+            operation.phase = .reviewRequired
+            active = operation
+        }
+        lastPhase = .reviewRequired
+    }
+
+    private func persist(_ operation: Operation) throws {
+        do {
+            try store?.transition(requestID: operation.reservation.request.requestID,
+                phase: operation.phase, acknowledgement: operation.acknowledgement,
+                readback: operation.readback)
+        } catch {
+            latchStorageFault()
+            throw OfflineWriterError.storageFailure
+        }
     }
 
     // Only a provably pre-handoff operation can release its writer on revoke.
     // Once handed off, preserve evidence and hold writer until future review.
     private func invalidateActive() {
-        guard var operation = active else { return }
+        guard !storageFault, var operation = active else { return }
         if operation.phase == .prepared {
-            active = nil
-            lastPhase = .abortedBeforeDispatch
-        } else {
+            operation.phase = .abortedBeforeDispatch
+            do {
+                try persist(operation)
+                active = nil
+                lastPhase = .abortedBeforeDispatch
+            } catch { /* persist already latched the owner */ }
+        } else if operation.phase != .reviewRequired {
             operation.phase = .reviewRequired
-            active = operation
-            lastPhase = .reviewRequired
+            do {
+                try persist(operation)
+                active = operation
+                lastPhase = .reviewRequired
+            } catch { /* persist already latched the owner */ }
         }
     }
 
     private func observe(_ now: TimeInterval) throws {
+        guard !storageFault else { throw OfflineWriterError.storageFailure }
         do {
             try sessions.observeTime(now)
         } catch {
@@ -91,6 +141,7 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
                 if error as? OfflineSessionError == .clockFault { throw error }
             }
         }
+        guard !storageFault else { throw OfflineWriterError.storageFailure }
     }
 
     func register(scope: OfflineSessionScope, now: TimeInterval) throws -> OfflineFixtureConnection {
@@ -127,6 +178,7 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
             guard case .mockOperation = reservation.request.command else {
                 throw OfflineWriterError.wrongCommand
             }
+            guard !recoveredReview else { throw OfflineWriterError.reviewRequired }
             guard active == nil else {
                 throw active?.phase == .reviewRequired ? OfflineWriterError.reviewRequired : OfflineWriterError.busy
             }
@@ -136,7 +188,15 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
             try sessions.finish(reservation, on: handle, admitted: false, now: now)
             throw error
         }
-        try sessions.commitPending(reservation, on: handle, now: now)
+        do {
+            try store?.append(reservation.request)
+            try sessions.commitPending(reservation, on: handle, now: now)
+        } catch {
+            // A durable prepare may have survived even without a receipt.
+            // Do not retry, roll back or dispatch from this owner.
+            latchStorageFault()
+            throw OfflineWriterError.storageFailure
+        }
         usedIDs.insert(reservation.request.requestID)
         let token = OfflineWriterToken()
         active = Operation(token: token, connection: handle, reservation: reservation)
@@ -153,6 +213,7 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
         guard var operation = active, operation.token === token else { throw OfflineWriterError.staleOperation }
         guard operation.phase == .prepared else { throw OfflineWriterError.invalidPhase }
         operation.phase = .dispatched
+        try persist(operation)
         active = operation
         lastPhase = .dispatched
         spy.handoff()
@@ -171,6 +232,7 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
         if operation.phase != .reviewRequired {
             operation.phase = succeeded ? .acknowledged : .reviewRequired
         }
+        try persist(operation)
         active = operation
         lastPhase = operation.phase
     }
@@ -189,20 +251,21 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
         operation.readback = matches
         guard operation.phase == .acknowledged, operation.acknowledgement == true, matches else {
             operation.phase = .reviewRequired
+            try persist(operation)
             active = operation
             lastPhase = .reviewRequired
             return nil
         }
         do {
             let reply = try OfflineIPCReply(for: operation.reservation.request, result: .mockCompleted)
+            operation.phase = .verified
+            try persist(operation)
             try sessions.finish(operation.reservation, on: operation.connection, admitted: true, now: now)
             active = nil
             lastPhase = .verified
             return reply
         } catch {
-            operation.phase = .reviewRequired
-            active = operation
-            lastPhase = .reviewRequired
+            latchStorageFault()
             throw error
         }
     }
@@ -224,11 +287,13 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
     func diagnostics() -> OfflineWriterDiagnostics {
         lock.lock()
         defer { lock.unlock() }
-        return OfflineWriterDiagnostics(phase: active?.phase ?? lastPhase,
-            writerHeld: active != nil, admittedCount: usedIDs.count, mockDispatchCount: spy.count,
+        return OfflineWriterDiagnostics(phase: (storageFault || recoveredReview) ? .reviewRequired : (active?.phase ?? lastPhase),
+            writerHeld: active != nil || recoveredReview || storageFault,
+            admittedCount: usedIDs.count, mockDispatchCount: spy.count,
             acknowledgementObserved: active?.acknowledgement != nil,
             readbackObserved: active?.readback != nil,
-            clockFaultLatched: sessions.diagnostics().clockFaultLatched)
+            clockFaultLatched: sessions.diagnostics().clockFaultLatched,
+            storageFaultLatched: storageFault, durableFixture: store != nil)
     }
 }
 #endif
