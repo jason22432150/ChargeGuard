@@ -158,7 +158,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 軟體基礎 P05-001～010 CI #49 通過；實體控制未驗收 |
 | CG-P06 | 選單列、設定、在地化 | 軟體基礎 P06-001～010 CI #60 通過；實機 GUI 待驗收 |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 軟體回歸與開發版整合證據 CI #82 通過；GUI 人工與實機驗收仍待完成 |
-| CG-P08 | 原生控制研究與安全閘門 | P08-001～008 mock/唯讀基礎與 fixture ownership lock 已完成（CI #87）；P08-009 R02 ledger 核心通過 CI #89，R03 RequestSecurityGate 整合開發中；production 與實機控制仍 denied |
+| CG-P08 | 原生控制研究與安全閘門 | P08-001～008 mock/唯讀基礎與 fixture ownership lock 已完成（CI #87）；P08-009 R02 核心通過 CI #89；R03 的 CI #90 測試語法失敗，R04 修正與跨程序驗證中；production 與實機控制仍 denied |
 
 ## 研究來源與限制
 

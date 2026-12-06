@@ -100,9 +100,47 @@ final class DurableRequestReplayLedgerTests: XCTestCase {
         let second = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
         XCTAssertEqual(gate.handle(first, peer: peer).error, .internalError)
         XCTAssertEqual(gate.handle(second, peer: peer).error, .internalError)
-        XCTAssertEqual(gate.auditSnapshot().map(\\.event).filter {
-            $0 == .replayLedgerUnavailable
+        XCTAssertEqual(gate.auditSnapshot().filter {
+            $0.event == .replayLedgerUnavailable
         }.count, 2)
+    }
+
+    func testLedgerOwnershipLockBlocksIndependentProcess() throws {
+        let root = try fixture()
+        let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                    simulationAllowed: true)
+        let lockURL = root.appendingPathComponent(".request-replay-ledger.lock")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        let script = [
+            "import errno, fcntl, os, sys",
+            "fd = os.open(sys.argv[1], os.O_RDWR)",
+            "try:",
+            "    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+            "except BlockingIOError as error:",
+            "    if error.errno not in (errno.EACCES, errno.EAGAIN):",
+            "        raise",
+            "    print('blocked')",
+            "else:",
+            "    print('acquired')",
+            "    sys.exit(2)"
+        ].joined(separator: "\\n")
+        process.arguments = ["python3", "-c", script, lockURL.path]
+
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+        try process.run()
+        process.waitUntilExit()
+
+        let output = String(decoding: outputPipe.fileHandleForReading.readDataToEndOfFile(),
+                            as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let error = String(decoding: errorPipe.fileHandleForReading.readDataToEndOfFile(),
+                           as: UTF8.self)
+        XCTAssertEqual(process.terminationStatus, 0, error)
+        XCTAssertEqual(output, "blocked")
+        XCTAssertTrue(ledger.status().fixtureAdvisoryLockHeld)
     }
 
     func testOnlyOneLedgerOwnerCanHoldTheFixtureDirectory() throws {
