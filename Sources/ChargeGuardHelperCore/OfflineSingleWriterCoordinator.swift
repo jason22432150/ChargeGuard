@@ -92,8 +92,24 @@ final class OfflineSingleWriterCoordinator: @unchecked Sendable {
         store = opened
         usedIDs = Set(opened.entries.map { $0.requestID })
         if let last = opened.entries.last {
-            recoveredReview = !last.terminal
-            lastPhase = recoveredReview ? .reviewRequired : last.phase
+            if last.phase == .prepared {
+                // The durable dispatch marker is persisted before mock handoff.
+                // A validated prepared checkpoint therefore proves no handoff occurred.
+                // Convert it to terminal history; never reconstruct a callback or replay.
+                do {
+                    try opened.transition(requestID: last.requestID,
+                        phase: .abortedBeforeDispatch, acknowledgement: nil, readback: nil)
+                    lastPhase = .abortedBeforeDispatch
+                } catch {
+                    // Recovery-write uncertainty is itself a fail-closed condition.
+                    storageFault = true
+                    recoveredReview = true
+                    lastPhase = .reviewRequired
+                }
+            } else {
+                recoveredReview = !last.terminal
+                lastPhase = recoveredReview ? .reviewRequired : last.phase
+            }
         }
         // No recovered callback token or executor handoff is constructed.
     }

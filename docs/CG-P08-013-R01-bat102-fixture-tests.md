@@ -4,7 +4,7 @@
 - Branch: `feat/cg-p08-013-r01-bat102-fixture-tests`
 - Base commit: `628506239cfd5a5bb62632ca13687484a2512354`
 - Scope: first implementation batch of BAT-102 mock-only regression tests
-- Status: implementation committed; CI verification pending
+- Status: implementation and CI verification complete — CG-P01 macOS read-only CI #109 / Run ID 47667091606 / Attempt 1 / Success; PR #1 remains Draft and unmerged.
 
 ## Goal
 
@@ -35,14 +35,24 @@ This is not evidence of cross-process or cross-UID production isolation. The coo
 
 ## Validation
 
-- [ ] Swift build and XCTest on macOS CI
-- [ ] Existing P08 offline session, single-writer and durable transaction regression
-- [ ] New BAT-102 integration tests
-- [ ] Confirm production XPC / Helper / hardware execution remain disabled
+- [x] Swift build and XCTest on macOS CI — CI #109 passed
+- [x] Existing P08 offline session, single-writer and durable transaction regression
+- [x] New BAT-102 integration tests
+- [x] Confirm production XPC / Helper / hardware execution remain disabled
 
 ## Remaining BAT-102 work
 
 This is the first test batch, not all 35 acceptance cases. Follow-up work must cover trusted event provenance, unknown/stale console observations, user authorization policy, daemon generation/restart recovery, durable journal crash cuts, per-session logout semantics and revoke/dispatch races without overstating fixture guarantees.
+
+## CI evidence
+
+- Workflow: CG-P01 macOS read-only CI
+- Run: #109
+- Run ID: 47667091606
+- Attempt: 1
+- Commit: b60781a2ef01f264c2b23d8b50940c52e19b7467
+- Result: Success
+- PR: #1, Draft / unmerged
 
 ## Next task
 
