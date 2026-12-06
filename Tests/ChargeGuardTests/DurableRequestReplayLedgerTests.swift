@@ -6,6 +6,7 @@ import ChargeGuardHelperCore
 import Darwin
 
 final class DurableRequestReplayLedgerTests: XCTestCase {
+    private let peer = PeerIdentity(pid: 123, effectiveUID: 501)
     private var host: NativeHostBinding {
         NativeHostBinding(model: "Mac14,10", architecture: .arm64,
             osVersion: "27.2.1", osBuild: "26B131",
@@ -58,6 +59,50 @@ final class DurableRequestReplayLedgerTests: XCTestCase {
             XCTAssertEqual(next.sessionID, status.sessionID)
             XCTAssertEqual(next.sequence, 2)
         }
+    }
+
+    func testRequestSecurityGateRejectsReplayAcrossRestart() throws {
+        let root = try fixture()
+        let requestID = UUID(uuidString: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")!
+        let data = try IPCRequestCodec.encode(IPCRequest(requestID: requestID, command: .getStatus))
+
+        do {
+            let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                        simulationAllowed: true)
+            let gate = RequestSecurityGate(service: HelperService(mode: .simulation),
+                host: peer, clock: { 1 }, replayAdmission: ledger)
+            XCTAssertTrue(gate.handle(data, peer: peer).ok)
+        }
+
+        do {
+            let ledger = try DurableRequestReplayLedger(directoryURL: root, hostBinding: host,
+                                                        simulationAllowed: true)
+            let gate = RequestSecurityGate(service: HelperService(mode: .simulation),
+                host: peer, clock: { 1 }, replayAdmission: ledger)
+            XCTAssertEqual(gate.handle(data, peer: peer).error, .replayedRequest)
+            let fresh = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
+            XCTAssertTrue(gate.handle(fresh, peer: peer).ok)
+            XCTAssertEqual(ledger.status().lastSequence, 2)
+        }
+    }
+
+    func testReplayLedgerFailureLatchesRequestGateClosed() throws {
+        struct FailingAdmission: RequestReplayAdmission {
+            func admit(requestID: UUID, command: IPCCommand,
+                       now: TimeInterval) throws -> RequestReplayReceipt {
+                throw RequestReplayAdmissionError.storageFailure
+            }
+        }
+
+        let gate = RequestSecurityGate(service: HelperService(mode: .simulation),
+            host: peer, clock: { 1 }, replayAdmission: FailingAdmission())
+        let first = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
+        let second = try IPCRequestCodec.encode(IPCRequest(command: .getStatus))
+        XCTAssertEqual(gate.handle(first, peer: peer).error, .internalError)
+        XCTAssertEqual(gate.handle(second, peer: peer).error, .internalError)
+        XCTAssertEqual(gate.auditSnapshot().map(\\.event).filter {
+            $0 == .replayLedgerUnavailable
+        }.count, 2)
     }
 
     func testOnlyOneLedgerOwnerCanHoldTheFixtureDirectory() throws {

@@ -3,32 +3,6 @@ import Foundation
 import CryptoKit
 import ChargeGuardIPC
 
-public enum RequestReplayAdmissionError: Error, Equatable, Sendable {
-    case simulationRequired
-    case ownerBusy
-    case hostMismatch
-    case replayedRequest
-    case capacityExceeded
-    case invalidClock
-    case storageFailure
-}
-
-public struct RequestReplayReceipt: Equatable, Sendable {
-    public let sessionID: UUID
-    public let sequence: UInt64
-
-    public init(sessionID: UUID, sequence: UInt64) {
-        self.sessionID = sessionID
-        self.sequence = sequence
-    }
-}
-
-public protocol RequestReplayAdmission: Sendable {
-    // Implementations must durably commit before returning a receipt.
-    func admit(requestID: UUID, command: IPCCommand,
-               now: TimeInterval) throws -> RequestReplayReceipt
-}
-
 public struct RequestReplayLedgerStatus: Encodable, Sendable {
     public let ledgerID: UUID
     public let sessionID: UUID

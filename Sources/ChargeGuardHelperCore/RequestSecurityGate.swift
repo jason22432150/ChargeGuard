@@ -3,7 +3,7 @@ import ChargeGuardIPC
 
 public enum SecurityAuditEvent: String, Encodable, Sendable {
     case accepted, unauthorizedPeer, malformedRequest, simulationDisabled
-    case rateLimited, replayedRequest, sessionCapacityExceeded, securityClockFault
+    case rateLimited, replayedRequest, sessionCapacityExceeded, securityClockFault, replayLedgerUnavailable
 }
 
 // Bounded, privacy-minimized in-memory diagnostic. No raw request, UUID,
@@ -11,6 +11,32 @@ public enum SecurityAuditEvent: String, Encodable, Sendable {
 public struct SecurityAuditRecord: Encodable, Equatable, Sendable {
     public let event: SecurityAuditEvent
     public let command: IPCCommand?
+}
+
+public enum RequestReplayAdmissionError: Error, Equatable, Sendable {
+    case simulationRequired
+    case ownerBusy
+    case hostMismatch
+    case replayedRequest
+    case capacityExceeded
+    case invalidClock
+    case storageFailure
+}
+
+public struct RequestReplayReceipt: Equatable, Sendable {
+    public let sessionID: UUID
+    public let sequence: UInt64
+
+    public init(sessionID: UUID, sequence: UInt64) {
+        self.sessionID = sessionID
+        self.sequence = sequence
+    }
+}
+
+public protocol RequestReplayAdmission: Sendable {
+    // Implementations must durably commit before returning a receipt.
+    func admit(requestID: UUID, command: IPCCommand,
+               now: TimeInterval) throws -> RequestReplayReceipt
 }
 
 public final class RequestSecurityGate: @unchecked Sendable {
@@ -23,17 +49,21 @@ public final class RequestSecurityGate: @unchecked Sendable {
     private let service: HelperService
     private let host: PeerIdentity
     private let clock: @Sendable () -> TimeInterval
+    private let replayAdmission: (any RequestReplayAdmission)?
     private var timestamps: [TimeInterval] = []
     private var acceptedIDs = Set<UUID>()
     private var audit: [SecurityAuditRecord] = []
     private var lastNow: TimeInterval?
     private var clockFault = false
+    private var replayLedgerFault = false
 
     public init(service: HelperService, host: PeerIdentity,
-                clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+                clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                replayAdmission: (any RequestReplayAdmission)? = nil) {
         self.service = service
         self.host = host
         self.clock = clock
+        self.replayAdmission = replayAdmission
     }
 
     public func auditSnapshot() -> [SecurityAuditRecord] {
@@ -84,13 +114,37 @@ public final class RequestSecurityGate: @unchecked Sendable {
         guard PeerAuthorization.permits(request.command, scope: scope) else {
             return reject(.simulationDisabled, .simulationDisabled)
         }
+        guard !replayLedgerFault else {
+            return reject(.internalError, .replayLedgerUnavailable)
+        }
         guard !acceptedIDs.contains(request.requestID) else {
             return reject(.replayedRequest, .replayedRequest)
         }
         // No eviction: do not reopen previously accepted request IDs.
-        // Capacity exhaustion requires a new explicitly created test listener.
         guard acceptedIDs.count < Self.maximumRequestIDs else {
             return reject(.sessionCapacityExceeded, .sessionCapacityExceeded)
+        }
+        if let replayAdmission {
+            do {
+                _ = try replayAdmission.admit(requestID: request.requestID,
+                                              command: request.command, now: now)
+            } catch let error as RequestReplayAdmissionError {
+                switch error {
+                case .replayedRequest:
+                    return reject(.replayedRequest, .replayedRequest)
+                case .capacityExceeded:
+                    return reject(.sessionCapacityExceeded, .sessionCapacityExceeded)
+                case .invalidClock:
+                    clockFault = true
+                    return reject(.securityClockFault, .securityClockFault)
+                case .simulationRequired, .ownerBusy, .hostMismatch, .storageFailure:
+                    replayLedgerFault = true
+                    return reject(.internalError, .replayLedgerUnavailable)
+                }
+            } catch {
+                replayLedgerFault = true
+                return reject(.internalError, .replayLedgerUnavailable)
+            }
         }
         acceptedIDs.insert(request.requestID)
         record(.accepted)

@@ -1,6 +1,6 @@
 # CG-P08-009 — Fixture Durable Replay Ledger
 
-狀態：R01 規格定義已完成（CI #88）；R02 Ledger 核心實作與獨立測試開發中。
+狀態：R01 規格定義完成（CI #88）；R02 Ledger 核心實作與獨立測試完成（CI #89）；R03 RequestSecurityGate 整合開發中。
 日期：2026-12-06。
 前置任務：CG-P08-008（CI #87，Run ID `47615766936`，Attempt 1，成功）。
 
@@ -53,11 +53,18 @@
 ## 6. 後續實作拆分
 
 - CG-P08-009-R01：規格定義與威脅邊界文件（已完成）。
-- CG-P08-009-R02：建立 ledger codec、資料模型、fixture lock/store 與獨立單元測試（本次開發）。
-- CG-P08-009-R03：整合 RequestSecurityGate，保證 durable commit-before-dispatch 與 fail-closed。
+- CG-P08-009-R02：建立 ledger codec、資料模型、fixture lock/store 與獨立單元測試（已完成，CI #89 成功）。
+- CG-P08-009-R03：整合 RequestSecurityGate，保證 durable commit-before-dispatch 與 fail-closed（本次開發）。
 - CG-P08-009-R04：補齊 restart、corruption、capacity、host mismatch、cross-process 與 CI 回歸。
 - 任一修訂失敗時沿用 CG-P08-009 任務編號，增加 R 編號；不可跳過失敗 CI。
 
 ## 7. Production 尚缺項目
 
 Fixture ledger 不等於 production replay defense。正式啟用前仍需 authenticated XPC code-signing enforcement、root-owned state directory、唯一 launchd daemon、可靠的跨程序 ownership、server-issued authenticated session nonce、client sequence validation、durable operation journal、真機故障復原演練與全部 physical-control gates。
+
+
+## R02 驗收紀錄
+
+- CI #89｜Run ID `47618363939`｜Attempt 1｜成功
+- Commit：`2cd396176dde0fedcec91af6939c50d2b8c208fb`
+- Build、Unit Tests、P03–P08 regression 全部成功。
