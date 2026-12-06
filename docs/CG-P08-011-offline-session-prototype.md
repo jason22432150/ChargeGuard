@@ -1,5 +1,5 @@
 # CG-P08-011 — Offline Session Protocol Prototype
-日期：2026-12-06。前置 P08-010-R03，Commit `e5f924e49999bd9347ca2ac7de673db3a528590f`，CI #97 / Run ID `47631811797` / Attempt 1 / Success。R01 通過 CI #98（Run ID `47632658920` / Attempt 1 / Success，Commit `b380c082f1ba430e1d95fe05822622cec6e64f04`）；58 steps success，526 XCTest methods、0 failures。R02 通過 CI #99（Run ID `47634801142` / Attempt 1 / Success，Commit `55920a7e6829d980ecc5fc0f7648a6e1cd8d0fdd`）；59 steps success，536 XCTest methods、0 failures。R03 通過 CI #100（Run ID `47635687608` / Attempt 1 / Success，Commit `a04bd81233a7bcaac1a6922dc2840aa418d88596`）；60 steps success，547 XCTest methods、0 failures。R04 持久化交易第一批實作待 CI。
+日期：2026-12-06。前置 P08-010-R03，Commit `e5f924e49999bd9347ca2ac7de673db3a528590f`，CI #97 / Run ID `47631811797` / Attempt 1 / Success。R01 通過 CI #98（Run ID `47632658920` / Attempt 1 / Success，Commit `b380c082f1ba430e1d95fe05822622cec6e64f04`）；58 steps success，526 XCTest methods、0 failures。R02 通過 CI #99（Run ID `47634801142` / Attempt 1 / Success，Commit `55920a7e6829d980ecc5fc0f7648a6e1cd8d0fdd`）；59 steps success，536 XCTest methods、0 failures。R03 通過 CI #100（Run ID `47635687608` / Attempt 1 / Success，Commit `a04bd81233a7bcaac1a6922dc2840aa418d88596`）；60 steps success，547 XCTest methods、0 failures。R04 CI #101（Run ID `47636645093` / Attempt 1 / Failure，Commit `2c44ceb425b1cf3da4fd8816e54ace98846008f4`）Build 成功、Unit tests 失敗；R05 修正測試時鐘，待新 CI。
 
 ## 範圍與子任務
 - R01：獨立 v2 request/reply codec、closed grammar、canonical typed intent、golden/negative vectors、v1 isolation（CI #98 通過）。
@@ -60,3 +60,13 @@ R03 CI #100 成功，兩項 concurrentPerform 競態 regression 已核對實際 
 - Revocation pre-dispatch 先保存 abortedBeforeDispatch；dispatch 後保存 reviewRequired；late evidence 只補原交易不解除 review。Reopen prepared/dispatched/acknowledged/reviewRequired 一律阻擋 mutation，保留原 checkpoint，不重建 callback token、不重播；verified/aborted 歷史 ID 保留。此處「verified」僅為已存在可讀的 synthetic terminal checkpoint，不證明真實 fsync 或物理結果。
 - 7 個新增 XCTest：explicit provision/reopen/lock、B/C/D controlled reopen cuts、terminal replay、B/C/D/E post-rename uncertainty injection、缺檔與外部改動、privacy/late evidence、unknown schema/oversize。復原測試為 object teardown/reopen；注入發生於實際 rename 後 directory fsync 前，不是真正 syscall failure 或 power loss。尚未做真正 subprocess SIGKILL、容量 256 的 durable 邊界與 orphan/semantic tamper 完整負向矩陣、原生 snapshot、persistent fault witness；列為 R04 尚未驗收條件，優先下一修訂補測，不得直接視 S04 全通過。
 - 本次使用單一檔案 fixture storage，不選定 production engine、root directory、rollback policy 或正式 recovery owner policy。R05 原訂 recovery lookup 需待 R04 剩餘驗收完成；若 R04 需追加修訂，沿用 CG-P08-011 並順延 recovery 修訂編號。所有 production flags false。
+
+
+## R05 — CI #101 fixture clock regression correction
+
+- 基準 R04 commit `2c44ceb425b1cf3da4fd8816e54ace98846008f4`，CI #101 / Run ID `47636645093` / Job ID `146041264374` / Attempt 1 / Failure。
+- Build 成功；實際 Unit tests log 顯示 `testVerifiedAndAbortedHistoryConsumesIDAcrossOwners` caught error `clockFault`（OfflineSingleWriterCoordinator.swift:134）。後續必要回歸包含 durable transaction 專用 step 均 skipped，不能當作成功。
+- 根因：reopened owner 在 replay 驗證已使用 now=1；測試 helper input 固定以 now=0 register/open，下一次 input(c) 造成同一 owner 單調時鐘倒退，觸發既有 fail-closed clock fault，而非持久化 replay 判斷失效。新 owner 起始 now=0 可以，已啟動同一 owner 不可倒退。
+- 修正 input helper 接受 now（預設 0 保留其他測試），重開後依 0 -> 1 -> 2 -> 3 時序驗證；跨 connection 使用資料必須精確拒絕 wrongSession，而非任意 error 即通過；增加兩項 clockFaultLatched=false assertions，保留跨 owner replay 與新交易成功驗收。
+- 僅修改測試與文件，不變更 coordinator/session/storage、時鐘防護或 CI 條件。不將 CI #101 的失敗或 skipped 視為成功。
+- R04 第一批仍待本次 CI 全數通過。原訂 subprocess SIGKILL、256 durable capacity、semantic tamper 等剩餘驗收順延至 R06；Recovery Query 再順延。五項功能驗收目標不變，R05 是同一任務的修訂，不是新增完成項目。

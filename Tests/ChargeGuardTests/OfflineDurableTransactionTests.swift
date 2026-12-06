@@ -19,10 +19,11 @@ final class OfflineDurableTransactionTests: XCTestCase {
             expectedStoreID: id, mode: mode, faultAt: faultAt)
     }
 
-    private func input(_ c: OfflineSingleWriterCoordinator, id: UUID = UUID())
+    private func input(_ c: OfflineSingleWriterCoordinator, id: UUID = UUID(),
+                       now: TimeInterval = 0)
         throws -> (OfflineFixtureConnection, Data) {
-        let handle = try c.register(scope: .simulation, now: 0)
-        let grant = try c.open(handle, now: 0)
+        let handle = try c.register(scope: .simulation, now: now)
+        let grant = try c.open(handle, now: now)
         let request = try OfflineIPCRequest(requestID: id, sessionID: grant.sessionID,
             nonce: grant.nonce, sequence: 1, command: .mockOperation(.hysteresis))
         return (handle, try OfflineIPCCodec.encodeRequest(request))
@@ -96,12 +97,17 @@ final class OfflineDurableTransactionTests: XCTestCase {
             let (h, data) = try input(c, id: requestID)
             expect(.replay) { _ = try c.prepare(data, on: h, now: 1) }
             XCTAssertEqual(c.diagnostics().admittedCount, 1)
-            let (_, fresh) = try input(c)
-            // Fresh request bound to another connection is not usable here.
-            XCTAssertThrowsError(try c.prepare(fresh, on: h, now: 1))
-            let (h2, next) = try input(c)
-            _ = try c.prepare(next, on: h2, now: 1)
+            // Continue the reopened owner's monotonic fixture clock.
+            let (_, fresh) = try input(c, now: 2)
+            // Require the intended rejection, not an unrelated clock fault.
+            XCTAssertThrowsError(try c.prepare(fresh, on: h, now: 2)) {
+                XCTAssertEqual($0 as? OfflineSessionError, .wrongSession)
+            }
+            XCTAssertFalse(c.diagnostics().clockFaultLatched)
+            let (h2, next) = try input(c, now: 3)
+            _ = try c.prepare(next, on: h2, now: 3)
             XCTAssertEqual(c.diagnostics().admittedCount, 2)
+            XCTAssertFalse(c.diagnostics().clockFaultLatched)
         }
     }
 
