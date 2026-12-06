@@ -30,6 +30,7 @@ private final class BAT102Fixture {
         let fixturePeerIdentity: BAT102Peer
         let console: BAT102Console
         let authorizationEpoch: UInt64
+        let powerGeneration: UInt64
         let connection: OfflineFixtureConnection
         let grant: OfflineSessionGrant
     }
@@ -42,6 +43,8 @@ private final class BAT102Fixture {
     private var authorizedUIDs: Set<UInt32>
     private var console: BAT102Console
     private var epoch: UInt64 = 0
+    private var sleeping = false
+    private var powerGeneration: UInt64 = 0
     private var sessions: [UUID: Session] = [:]
     private var pending: (token: OfflineWriterToken, session: Session)?
     private var preferences: [UInt32: String] = [:]
@@ -78,8 +81,40 @@ private final class BAT102Fixture {
         if coordinator.diagnostics().phase == .abortedBeforeDispatch { pending = nil }
     }
 
+    // Explicit synthetic power events; wake never restores cached evidence.
+    func sleep() {
+        sleeping = true
+        powerGeneration += 1
+        revokeAll()
+    }
+
+    func wake() {
+        powerGeneration += 1
+        revokeAll()
+        sleeping = false
+        console = BAT102Console(uid: nil, generation: console.generation + 1, fresh: false)
+    }
+
+    // A trusted fixture event can identify an exact audit session. Closing
+    // a connection never revokes unrelated connections or restores a target.
+    func logout(_ peer: BAT102Peer) {
+        let matching = sessions.values.filter {
+            $0.fixturePeerIdentity.uid == peer.uid &&
+                $0.fixturePeerIdentity.auditSession == peer.auditSession
+        }
+        for session in matching { disconnect(session) }
+    }
+
+    func disconnect(_ session: Session) {
+        guard let current = sessions[session.grant.sessionID],
+              current.connection === session.connection else { return }
+        coordinator.close(session.connection)
+        sessions.removeValue(forKey: session.grant.sessionID)
+        if coordinator.diagnostics().phase == .abortedBeforeDispatch { pending = nil }
+    }
+
     private func allowed(_ peer: BAT102Peer) -> Bool {
-        console.fresh && console.uid == peer.uid &&
+        !sleeping && console.fresh && console.uid == peer.uid &&
             allowlistedPeers.contains(peer) && authorizedUIDs.contains(peer.uid)
     }
 
@@ -92,7 +127,8 @@ private final class BAT102Fixture {
         do {
             let grant = try coordinator.open(connection, now: now)
             let session = Session(fixturePeerIdentity: peer, console: console,
-                authorizationEpoch: epoch, connection: connection, grant: grant)
+                authorizationEpoch: epoch, powerGeneration: powerGeneration,
+                connection: connection, grant: grant)
             sessions[grant.sessionID] = session
             return session
         } catch {
@@ -104,6 +140,7 @@ private final class BAT102Fixture {
     private func validate(_ session: Session, peer: BAT102Peer) throws {
         guard allowed(peer), session.fixturePeerIdentity == peer,
               session.console == console, session.authorizationEpoch == epoch,
+              session.powerGeneration == powerGeneration,
               let current = sessions[session.grant.sessionID],
               current.connection === session.connection
         else { throw BAT102FixtureError.staleSession }
@@ -262,7 +299,7 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
     }
 
     // BAT102-AC-014: busy from the real coordinator, no delayed dispatch.
-    // Two same-console processes are modeled here, not a cross-UID race (AC-013).
+    // Two connections from the same synthetic peer, not a cross-UID race (AC-013).
     func testBusySecondConnectionNeverQueues() throws {
         let f = try fixture()
         let first = try f.open(a)
@@ -351,6 +388,128 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         XCTAssertEqual(f.targetRevision, 0)
         expectDenied(.reviewRequired) { _ = try f.open(a) }
         assertSafety(f, dispatches: 1)
+    }
+    // BAT102-AC-019/021: no dispatch during sleep, no cached console on wake.
+    func testSleepBeforeDispatchAndWakeRequiresFreshEvidence() throws {
+        let f = try fixture()
+        let old = try f.open(a)
+        let id = UUID()
+        let bytes = try f.request(old, id: id)
+        let token = try f.prepare(bytes, session: old, peer: a)
+        f.tick()
+        f.sleep()
+        XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+        expectDenied(.denied) { _ = try f.open(a) }
+        f.tick()
+        f.wake()
+        expectDenied(.denied) { _ = try f.open(a) }
+        f.setConsole(BAT102Console(uid: a.uid, generation: 3, fresh: true))
+        expectDenied(.staleSession) { _ = try f.prepare(bytes, session: old, peer: a) }
+        let fresh = try f.open(a)
+        XCTAssertNotEqual(old.grant.sessionID, fresh.grant.sessionID)
+        XCTAssertNotEqual(old.grant.nonce, fresh.grant.nonce)
+        XCTAssertThrowsError(try f.prepare(f.request(fresh, id: id), session: fresh, peer: a)) {
+            XCTAssertEqual($0 as? OfflineWriterError, .replay)
+        }
+        XCTAssertEqual(f.targetRevision, 0)
+        XCTAssertEqual(f.diagnostics().admittedCount, 1)
+        assertSafety(f, dispatches: 0)
+    }
+
+    // BAT102-AC-020: both dispatched and acknowledged phases must stay locked.
+    func testSleepAfterDispatchOrAckKeepsReviewAcrossWake() throws {
+        for acknowledged in [false, true] {
+            let f = try fixture()
+            let old = try f.open(a)
+            let token = try f.prepare(f.request(old), session: old, peer: a)
+            try f.dispatch(token, peer: a)
+            if acknowledged { try f.acknowledge(token) }
+            f.tick()
+            f.sleep()
+            XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+            XCTAssertTrue(f.diagnostics().writerHeld)
+            f.wake()
+            f.setConsole(BAT102Console(uid: b.uid, generation: 3, fresh: true))
+            expectDenied(.reviewRequired) { _ = try f.open(b) }
+            if !acknowledged { try f.acknowledge(token) }
+            XCTAssertNil(try f.confirm(token, matches: true))
+            XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+            XCTAssertEqual(f.targetRevision, 0)
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            assertSafety(f, dispatches: 1)
+        }
+    }
+
+    // BAT102-AC-017 partial: precise synthetic audit-session logout.
+    // This does not create an actual FUS background login or OS audit event.
+    func testExactAuditSessionLogoutDoesNotRevokeUnrelatedSession() throws {
+        let other = BAT102Peer(uid: a.uid, pid: 1003, auditSession: 30)
+        let f = try BAT102Fixture(console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+                                  allowlistedPeers: [a, other], authorizedUIDs: [a.uid])
+        let old = try f.open(a)
+        let surviving = try f.open(other)
+        let token = try f.prepare(f.request(surviving), session: surviving, peer: other)
+        f.logout(a)
+        expectDenied(.staleSession) { _ = try f.prepare(f.request(old), session: old, peer: a) }
+        XCTAssertEqual(f.diagnostics().phase, .prepared)
+        try f.dispatch(token, peer: other)
+        try f.acknowledge(token)
+        XCTAssertNotNil(try f.confirm(token, matches: true))
+        XCTAssertEqual(f.targetRevision, 1)
+        assertSafety(f, dispatches: 1)
+    }
+
+    // BAT102-AC-026 partial: verified target survives disconnect/logout/sleep.
+    // Durable restart and persistence of revision are separate acceptance work.
+    func testVerifiedTargetUnchangedAcrossLogoutAndSleepWake() throws {
+        let f = try fixture()
+        let old = try f.open(a)
+        let token = try f.prepare(f.request(old), session: old, peer: a)
+        try f.dispatch(token, peer: a)
+        try f.acknowledge(token)
+        XCTAssertNotNil(try f.confirm(token, matches: true))
+        f.logout(a)
+        f.setConsole(BAT102Console(uid: nil, generation: 2, fresh: false))
+        f.sleep()
+        f.wake()
+        f.setConsole(BAT102Console(uid: b.uid, generation: 4, fresh: true))
+        _ = try f.open(b)
+        XCTAssertEqual(f.target(for: a), 1)
+        XCTAssertEqual(f.target(for: b), 1)
+        XCTAssertEqual(f.diagnostics().phase, .verified)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        assertSafety(f, dispatches: 1)
+    }
+
+    // BAT102-AC-035 partial: reconnect does not replay pending or completed
+    // requests; UI-process restart and durable recovery query remain separate.
+    func testReconnectNeverReplaysOldMutation() throws {
+        for dispatched in [false, true] {
+            let f = try fixture()
+            let old = try f.open(a)
+            let id = UUID()
+            let bytes = try f.request(old, id: id)
+            let token = try f.prepare(bytes, session: old, peer: a)
+            if dispatched { try f.dispatch(token, peer: a) }
+            f.disconnect(old)
+            expectDenied(.staleSession) { _ = try f.prepare(bytes, session: old, peer: a) }
+            if dispatched {
+                XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+                expectDenied(.reviewRequired) { _ = try f.open(a) }
+            } else {
+                XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+                let fresh = try f.open(a)
+                XCTAssertNotEqual(old.grant.nonce, fresh.grant.nonce)
+                XCTAssertThrowsError(try f.prepare(f.request(fresh, id: id), session: fresh, peer: a)) {
+                    XCTAssertEqual($0 as? OfflineWriterError, .replay)
+                }
+            }
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            XCTAssertEqual(f.targetRevision, 0)
+            assertSafety(f, dispatches: dispatched ? 1 : 0)
+        }
     }
 }
 #endif
