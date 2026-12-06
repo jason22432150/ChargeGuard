@@ -278,8 +278,13 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 
 - [CG-P07-010 唯讀開發版整合驗收與後續交接](docs/CG-P07-010-dev-acceptance.md)
 
-- [CG-P08-001 原生硬體控制技術研究](docs/CG-P08-001-native-control-research.md)
+### P08 原生控制研究與安全閘門
 
-- `swift run chargeguard-cli --firmware-diagnose`：唯讀取得 system_profiler 韌體、OS Loader、晶片及 iBridge 候選證據；只輸出 allowlist 欄位，不輸出序號/UUID；不代表實體 T2 認證或控制授權。
+- [CG-P08-001 原生硬體控制技術研究](docs/CG-P08-001-native-control-research.md)
+- `swift run chargeguard-cli --firmware-diagnose`：唯讀收集 allowlist 韌體/OS Loader/晶片候選證據，不輸出序號或 UUID。
 - [CG-P08-002 Firmware 與硬體能力鑑別](docs/CG-P08-002-firmware-evidence.md)
-\n- [CG-P08-003 原始設定保存與安全復原](docs/CG-P08-003-native-restoration.md)\n\n- [CG-P08-004 Production XPC 身分驗證與單一寫入者](docs/CG-P08-004-production-peer-security.md)\n
+- [CG-P08-003 原始設定保存與安全復原](docs/CG-P08-003-native-restoration.md)：fixture-only 狀態機，尚無原生 preference 讀寫。
+- [CG-P08-004 Production XPC 身分驗證與單一寫入者](docs/CG-P08-004-production-peer-security.md)：安全設計與 parser/mock regression，production XPC 仍 denied。
+- `swift run chargeguard-cli --controller-diagnose`：唯讀列出控制器狀態可觀測性、電源狀態矛盾與 capability evidence，不掃描第三方程序、不修改設定。
+- [CG-P08-005 電池控制器衝突偵測與能力隔離](docs/CG-P08-005-controller-conflicts.md)
+

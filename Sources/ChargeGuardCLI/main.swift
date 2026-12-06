@@ -25,6 +25,7 @@ if args == ["--help"] {
     print("       chargeguard-cli --thermal-diagnose [--mock]")
     print("       chargeguard-cli --hardware-acceptance")
     print("       chargeguard-cli --firmware-diagnose")
+    print("       chargeguard-cli --controller-diagnose")
     print("       chargeguard-cli --intel-diagnose")
     print("       chargeguard-cli --apple-silicon-diagnose")
     print("       chargeguard-cli --smc-diagnose [--mock]")
@@ -32,6 +33,17 @@ if args == ["--help"] {
     print("       chargeguard-cli --simulate list|all|SCENARIO")
     print("Read-only JSON snapshot; --watch emits one JSON object per line. Ctrl-C stops monitoring.")
     exit(0)
+}
+// Exclusive read-only controller conflict inventory; never enumerates third-party processes.
+if args.first == "--controller-diagnose" {
+    guard args == ["--controller-diagnose"] else { fail("Usage: --controller-diagnose") }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    do {
+        try FileHandle.standardOutput.write(contentsOf: encoder.encode(ControllerConflictDiagnostics.collect()) + Data("\n".utf8))
+        exit(0)
+    } catch { fail("Unable to output controller conflict report.", code: 1) }
 }
 // Exclusive, allowlisted System Profiler firmware inventory. No raw output is emitted.
 if args.first == "--firmware-diagnose" {

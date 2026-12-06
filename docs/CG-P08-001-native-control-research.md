@@ -99,8 +99,8 @@ batt issue #152: https://github.com/charlie0129/batt/issues/152
 | P08-002 | 只讀 firmware/model/OS/build/native-limit evidence collector，修正相容性資料不足 |
 | P08-003 | 原始設定 snapshot、外部變更偵測、可驗證 restore state machine |
 | P08-004 | XPC peer authentication、單一寫入者及 helper threat model |
-| P08-005 | Apple Silicon PowerUIAgent native target adapter 設計/隔離 prototype（先 mock，不寫真機） |
-| P08-006 | native target readback/registration/restore 測試及失敗鎖定 |
+| P08-005 | 其他電池控制器唯讀衝突偵測與 capability isolation |
+| P08-006 | PowerUIAgent native target adapter 獨立邊界與 mock-only protocol（含 registration/readback/restore） |
 | P08-007 | 單一能力的明確授權實機驗收 |
 | P08-008 | sleep/wake、21-day override、低電量及異常復原驗收 |
 | P08-009 | Intel T2/non-T2 個別研究與平台矩陣 |

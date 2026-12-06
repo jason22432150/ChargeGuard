@@ -280,6 +280,45 @@ jobs:
         run: swift test --skip-build --filter 'NativeRestorationCoordinatorTests|OperationJournalTests|MockSystemHandoverTests'
       - name: P08 production peer security design regression (offline only)
         run: swift test --skip-build --filter 'PeerSecurityTests|XPCTransportTests|HelperLifecycleTests'
+      - name: P08 read-only controller conflict and capability isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$(swift build --show-bin-path)/chargeguard-cli"
+          "$cli" --controller-diagnose > "$RUNNER_TEMP/cg-controller-conflicts.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cg-controller-conflicts.json").read_text())
+          assert r["schemaVersion"] == 1 and r["revision"] == "CG-P08-005-v1"
+          assert r["snapshot"]["source"] == "ioPowerSources"
+          assert r["identityConsistent"] is True
+          assert [c["source"] for c in r["controllers"]] == [
+              "appleNativeChargeLimit", "optimizedBatteryCharging",
+              "batteryHealthManagement", "thirdPartyController"
+          ]
+          assert all(c.get("active") is None for c in r["controllers"])
+          assert [c["inspection"] for c in r["controllers"]] == [
+              "notInspectable", "notInspectable", "notInspectable", "notInspected"
+          ]
+          assert all(c["documentedPlatformGate"] in ("met", "notMet", "unknown") for c in r["controllers"])
+          assert [c["capability"] for c in r["capabilities"]] == [
+              "readBattery", "readPowerSource", "inspectNativeChargeLimit",
+              "inspectOptimizedBatteryCharging", "inspectBatteryHealthManagement",
+              "inspectThirdPartyController", "setNativeChargeLimit", "inhibitCharging",
+              "forceDischarge", "switchAdapterSupply", "restoreOriginalSettings"
+          ]
+          assert all(c["controlAuthorized"] is False for c in r["capabilities"])
+          assert all(next(c for c in r["capabilities"] if c["capability"] == name)["state"] == "notImplemented"
+                     for name in ("setNativeChargeLimit", "inhibitCharging", "forceDischarge",
+                                  "switchAdapterSupply", "restoreOriginalSettings"))
+          assert all(f["blocksControl"] is True for f in r["conflicts"])
+          assert r["physicalMachineVerified"] is False and r["executionAuthorized"] is False
+          raw = (Path(os.environ["RUNNER_TEMP"]) / "cg-controller-conflicts.json").read_text()
+          for forbidden in ("processes", "pid", "serial", "UUID"):
+              assert forbidden not in raw
+          PY
+          if "$cli" --controller-diagnose --mock; then exit 1; fi
       - name: P04 mock charging transaction regression
         run: swift test --skip-build --filter 'MockChargingTransactionTests|HardwareBackendTests|HelperRuntimeTests'
       - name: P04 mock discharge recovery regression
