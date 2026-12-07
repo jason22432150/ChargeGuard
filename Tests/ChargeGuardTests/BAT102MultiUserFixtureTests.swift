@@ -235,7 +235,9 @@ private final class BAT102Fixture {
               session.host == host, session.serviceGeneration == serviceGeneration,
               session.protocolVersion == 2, serviceVersion == 2,
               let current = sessions[session.grant.sessionID],
-              current.connection === session.connection
+              current.connection === session.connection,
+              current.grant.nonce == session.grant.nonce,
+              current.grant.nextSequence == session.grant.nextSequence
         else { throw BAT102FixtureError.staleSession }
     }
 
@@ -465,6 +467,60 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         XCTAssertEqual(f.target(for: b), 2)
         XCTAssertFalse(f.diagnostics().writerHeld)
         assertSafety(f, dispatches: 2)
+    }
+
+    // R11: independently vary connection and grant fields in the synthetic
+    // capability. The grant is an immutable handshake snapshot, not a live counter.
+    func testConnectionAndGrantBindingProtectsMutationAndPreferences() throws {
+        let f = try fixture()
+        let first = try f.open(a)
+        let initial = try f.prepare(f.request(first), session: first, peer: a)
+        try f.dispatch(initial, peer: a)
+        try f.acknowledge(initial)
+        XCTAssertNotNil(try f.confirm(initial, matches: true))
+        let s = try f.open(a)
+        let other = try f.open(a)
+        try f.setPreference("zh-Hant", for: a.uid, session: s, peer: a)
+        let bytes = try f.request(s)
+        for field in ["connection", "sessionID", "nonce", "nextSequence", "wholeGrant"] {
+            let altered = BAT102Fixture.Session(
+                fixturePeerIdentity: s.fixturePeerIdentity, console: s.console,
+                authorizationEpoch: s.authorizationEpoch, powerGeneration: s.powerGeneration,
+                host: s.host, serviceGeneration: s.serviceGeneration,
+                protocolVersion: s.protocolVersion,
+                connection: field == "connection" ? other.connection : s.connection,
+                grant: field == "wholeGrant" ? other.grant : OfflineSessionGrant(
+                    sessionID: field == "sessionID" ? other.grant.sessionID : s.grant.sessionID,
+                    nonce: field == "nonce" ? other.grant.nonce : s.grant.nonce,
+                    nextSequence: s.grant.nextSequence + (field == "nextSequence" ? 1 : 0)))
+            expectDenied(.staleSession) { _ = try f.prepare(bytes, session: altered, peer: a) }
+            expectDenied(.staleSession) { _ = try f.preference(for: a.uid, session: altered, peer: a) }
+            expectDenied(.staleSession) {
+                try f.setPreference("unexpected", for: a.uid, session: altered, peer: a)
+            }
+            XCTAssertEqual(try f.preference(for: a.uid, session: s, peer: a), "zh-Hant", field)
+            XCTAssertEqual(f.target(for: a), 1, field)
+            XCTAssertEqual(f.target(for: b), 1, field)
+            XCTAssertEqual(f.diagnostics().admittedCount, 1, field)
+            XCTAssertEqual(f.diagnostics().phase, .verified, field)
+            XCTAssertFalse(f.diagnostics().writerHeld, field)
+            assertSafety(f, dispatches: 1)
+        }
+        // Both original capabilities remain usable; rejected wrapper attempts
+        // neither consume a packet nor revoke the unrelated connection.
+        let token = try f.prepare(bytes, session: s, peer: a)
+        try f.dispatch(token, peer: a)
+        try f.acknowledge(token)
+        XCTAssertNotNil(try f.confirm(token, matches: true))
+        let next = try f.prepare(f.request(other), session: other, peer: a)
+        try f.dispatch(next, peer: a)
+        try f.acknowledge(next)
+        XCTAssertNotNil(try f.confirm(next, matches: true))
+        XCTAssertEqual(f.target(for: a), 3)
+        XCTAssertEqual(f.target(for: b), 3)
+        XCTAssertEqual(f.diagnostics().admittedCount, 3)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        assertSafety(f, dispatches: 3)
     }
 
     // BAT102-AC-009/010/011/012: FUS, background denial and actual codec/session checks.
