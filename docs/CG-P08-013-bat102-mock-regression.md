@@ -121,3 +121,28 @@ R16 只更新文件；不修改 production source、測試或 workflow，不選�
 
 ## Next after R16
 CG-P08-013-R17：先核對 R16 CI，再整理 AC-023/032 freshness/anti-rollback 候選方案與可驗證的 crash-cut、host/store binding、失聯及回滾拒絕條件；僅設計比較，重大架構選擇須由專案擁有者核准。未取得可信 freshness 前不得放寬 reviewRequired 或宣稱 BAT-102 結案。
+
+
+## R17–R20 — CI verified
+R17 design comparison: [freshness design](CG-P08-013-freshness-design.md), commit `86f9cf6f729e92f9cb01483a3e4c12097d132364`, CI #130 / Run ID 47790433359 / Attempt 1, main push success. No trust model approved or implemented.
+
+| Revision | Commit | CI / Run ID / Job ID (Attempt 1, main push) | XCTest / BAT-102 failures |
+|---|---|---|---|
+| R18 | `7dfe8046eee356871cc9510ec28ad1a94df384e0` | #131 / 47795254614 / 146547288617 | 603 / 37, zero failures |
+| R19 | `0b9eef9e7d9fccd2394a8284bb75b9463e0d1164` | #132 / 47797709892 / 146555551477 | 604 / 38, zero failures |
+| R20 | `6d7985852799b2682a75d2ea444a94678a994321` | #133 / 47799302633 / 146560939849 | 605 / 39, zero failures |
+
+All three workflow runs succeeded. R20 actual build-test log explicitly shows all three ABA methods passed. The oracle is test-only; generation is synthetic, not a native monotonic authority.
+
+## R21 evidence review
+AC-028/034 supplemental ABA evidence (target A→B→A, generation advances):
+- Before open: testIndependentTargetOracleRejectsPreDispatchABA denies admission, zero dispatch.
+- After prepare/before dispatch: same method rejects stale session, aborts before dispatch, releases writer, zero dispatch.
+- After dispatch/before ACK: testIndependentTargetOracleRejectsPreAcknowledgementABA preserves reviewRequired and writer held even after ACK and matching readback, one dispatch.
+- After ACK/before confirm: testIndependentTargetOracleRejectsPostAcknowledgementABA preserves reviewRequired and writer held, one dispatch.
+All scenarios check unknown target for both synthetic users, no publication of new revision, denial of subsequent B admission, unchanged final oracle value and generation advanced by two. These four cuts are not exhaustive; open-to-prepare is not independently covered by these ABA methods. No independent native restore executor spy or actual hardware readback is established.
+
+Classification remains S28/P5/B2 per R08/R16. AC-028/034 retain S; AC-008/017/030/033/035 remain P; AC-023/032 remain B. Synthetic generation cannot detect full persistent state rollback. Valid older checkpoint reopen remains a known limitation; no claim of full fail-closed freshness. No production permission, source, workflow, root, Helper or XPC changes. R21 documentation only; its CI must be verified separately.
+
+## Next after R21
+CG-P08-013-R22: verify R21 CI; inspect remaining synthetic open-to-prepare ABA cut and add independent regression evidence if absent. Keep freshness architecture decision pending; do not unlock production or claim BAT-102 completion.
