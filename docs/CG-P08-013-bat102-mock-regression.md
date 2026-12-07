@@ -47,12 +47,15 @@ Prepared checkpoint 本身不證明 freshness，故保留 reviewRequired，不�
 - AC-018/029: testConsoleLossOrEpochChangeRevokesAllActiveHandles，3 active handles，包含 UID policy set unchanged 的 epoch bump。
 - AC-013: testConcurrentDifferentUIDAdmissionOnlyConsoleUserAccepted，16 rounds concurrent callers 經 test-only gate；固定 console A，B denied，exact one admitted；非 OS 跨 UID 或 production lock。
 R06 commit `e1d42cac445ec23c5b80fc4c63937fd8e355d557`；CI #119 / Run ID 47728954950 / Attempt 1 / Job ID 146333616559 成功。實際 macOS job log：BAT102 28 tests、全套 594 XCTest methods，均 0 failures。R05 分類 S22/P11/B2 尚未重新逐項判定。AC-023/032 freshness、防回滾及正式 secret isolation 仍未解決。
-## R07 scope — CI pending
+## R07 scope — CI verified
 新增 3 XCTest methods（BAT-102 累計 31），僅修改測試層及文件，不改 production source、CI workflow 或真實硬體。
 - AC-030：testDurableJournalRejectsWrongStoreIDAndSyntheticForeignHost。OfflineTransactionStore 實際拒絕不符 storeID 的 reopen；test driver 額外提供 journalOrigin，比對 foreign Host ID/generation 並拒絕 synthetic session；checkpoint bytes 不變。**journalOrigin 未寫入 journal**，沒有 OS 可信來源，不能視為正式跨 Host journal migration 防護。
 - AC-028：testIndependentTargetOracleBlocksAdmissionAndPreparedDispatch、testIndependentTargetOracleQuarantinesLateReadback。獨立 test-only oracle 提供 target snapshot/generation；在 open、prepare、dispatch、ACK、confirm、target read 時重新比較；外部變更觸發 latch，封鎖後續 admission/dispatch，保留 reviewRequired，不自動重試、恢復或發布 cached target。不是 native observer 或真實跨程式偵測。
 - AC-023/032 的 freshness/anti-rollback 仍受阻。checksum、storeID、測試來源參數都不足以建立信任根；prepared reopen 仍 reviewRequired，valid old checkpoint reopen 風險存在。
-- 全部新增測試待 CI。BAT-102 未結案，正式 XPC、Helper、root、hardware execution 仍 denied。
+- R07 commit `97bd6c30c3e5c46637932c2fabd269fa1bb62f8f`；CI #120 / Run ID 47731223855 / Attempt 1 / Job ID 146340807846 成功；實際 log 597 XCTest methods、31 BAT-102 tests、0 failures，62/62 steps success。BAT-102 未結案，正式 XPC、Helper、root、hardware execution 仍 denied。
+
+## R08 review — CI pending
+[現行 35 項安全驗收矩陣](CG-P08-013-R08-integration-review.md)：S28/P5/B2（離線證據分類，非產品完成率）。AC-023/032 仍受阻，production denied。
 
 ## Next
-CG-P08-013-R08：核對 R07 CI，重審 35 項 acceptance 證據矩陣與全域 assertions；研究獨立 journal freshness 方案及 fail-closed 預設，未授權不解鎖 production。
+CG-P08-013-R09：核對 R08 CI，補 AC-008 binding 負向測試及 denied/busy 不變量。
