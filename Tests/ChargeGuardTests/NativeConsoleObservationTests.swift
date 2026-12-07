@@ -31,9 +31,12 @@ final class NativeConsoleObservationTests: XCTestCase {
         let store = try XCTUnwrap(SCDynamicStoreCreate(nil,
             "ChargeGuard.ConsoleObservationTests" as CFString, nil, nil))
         let key = SCDynamicStoreKeyCreateConsoleUser(nil)
-        XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil))
         defer {
             XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [] as CFArray, nil))
+        }
+        guard SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil) else {
+            XCTFail("Console notification registration failed")
+            return
         }
         var uid = uid_t.max
         let present = SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil
@@ -52,9 +55,12 @@ final class NativeConsoleObservationTests: XCTestCase {
         let store = try XCTUnwrap(SCDynamicStoreCreate(nil,
             "ChargeGuard.ConsoleCallbackTests" as CFString, callback, nil))
         let key = SCDynamicStoreKeyCreateConsoleUser(nil)
-        XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil))
         defer {
             XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [] as CFArray, nil))
+        }
+        guard SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil) else {
+            XCTFail("Console notification registration failed")
+            return
         }
         let source = try XCTUnwrap(SCDynamicStoreCreateRunLoopSource(nil, store, 0))
         let loop = CFRunLoopGetCurrent()
@@ -63,9 +69,15 @@ final class NativeConsoleObservationTests: XCTestCase {
             CFRunLoopRemoveSource(loop, source, mode)
             CFRunLoopSourceInvalidate(source)
         }
-        XCTAssertTrue(CFRunLoopSourceIsValid(source))
+        guard CFRunLoopSourceIsValid(source) else {
+            XCTFail("Console run-loop source is invalid")
+            return
+        }
         CFRunLoopAddSource(loop, source, mode)
-        XCTAssertTrue(CFRunLoopContainsSource(loop, source, mode))
+        guard CFRunLoopContainsSource(loop, source, mode) else {
+            XCTFail("Console run-loop source was not installed")
+            return
+        }
         // A bounded run in an isolated mode; no event is required.
         _ = CFRunLoopRunInMode(mode, 0.01, true)
         CFRunLoopRemoveSource(loop, source, mode)

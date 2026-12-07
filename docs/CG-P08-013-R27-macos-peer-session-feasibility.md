@@ -28,12 +28,12 @@ This section integrates **executed CI evidence** for the R28–R31 test-only pro
 
 | Revision | Commit / observed CI | Read-only scope |
 |---|---|---|
-| R28 | \`c1bbe16ca6722c3f385d3811c1d105a0915705fc\`, CI #141, Run ID \`47845540094\`, Attempt 1, success | SCDynamicStoreCopyConsoleUser and SCDynamicStoreKeyCreateConsoleUser API compilation, unknown/UID classification; 609 XCTest, 0 failures. |
-| R29 | \`4f1303b99ea0f6497d5ed4b43ac8e6ba4321f545\`, CI #142, Run ID \`47847443722\`, Attempt 1, success | Console key subscription registration and cleanup; 610 XCTest, 0 failures. |
-| R30 | \`615073c5ca8750d30ff514274757661834e4760d\`, CI #143, Run ID \`47853376907\`, Attempt 1, failure | Added callback source/run-loop lifecycle probe, but XCTest compilation failed because CFString was passed where CFRunLoopMode was required. No execution claim. |
-| R31 | \`e816f194e5768ee281bb605302824af8f8a42b0c\`, CI #144, Run ID \`47856792438\`, Attempt 1 failure/cancelled before a runner executed any steps; **Attempt 2 success**, Job ID \`146809666152\` | Replaced the mode with CFRunLoopMode(rawValue: CFString). Actual runner log: all **62/62 steps**, **611/611 XCTest**, **41/41 BAT-102 synthetic tests**, and **4/4 NativeConsoleObservationTests** passed, with zero failures. |
+| R28 | `c1bbe16ca6722c3f385d3811c1d105a0915705fc`, CI #141, Run ID `47845540094`, Attempt 1, success | SCDynamicStoreCopyConsoleUser and SCDynamicStoreKeyCreateConsoleUser API compilation, unknown/UID classification; 609 XCTest, 0 failures. |
+| R29 | `4f1303b99ea0f6497d5ed4b43ac8e6ba4321f545`, CI #142, Run ID `47847443722`, Attempt 1, success | Console key subscription registration and cleanup; 610 XCTest, 0 failures. |
+| R30 | `615073c5ca8750d30ff514274757661834e4760d`, CI #143, Run ID `47853376907`, Attempt 1, failure | Added callback source/run-loop lifecycle probe, but XCTest compilation failed because CFString was passed where CFRunLoopMode was required. No execution claim. |
+| R31 | `e816f194e5768ee281bb605302824af8f8a42b0c`, CI #144, Run ID `47856792438`, Attempt 1 failure/cancelled before a runner executed any steps; **Attempt 2 success**, Job ID `146809666152` | Replaced the mode with CFRunLoopMode(rawValue: CFString). Actual runner log: all **62/62 steps**, **611/611 XCTest**, **41/41 BAT-102 synthetic tests**, and **4/4 NativeConsoleObservationTests** passed, with zero failures. |
 
-Apple's [CFRunLoopMode documentation](https://developer.apple.com/documentation/corefoundation/cfrunloopmode) defines \`init(rawValue: CFString)\`; [SCDynamicStoreKeyCreateConsoleUser documentation](https://developer.apple.com/documentation/systemconfiguration/scdynamicstorekeycreateconsoleuser) identifies a subscription key for SCDynamicStoreSetNotificationKeys. This corroborates the API signatures but does not replace the executed CI evidence above.
+The R31 SDK compilation confirms `CFRunLoopMode(rawValue: CFString)`; see [CFRunLoopMode documentation](https://developer.apple.com/documentation/corefoundation/cfrunloopmode). [SCDynamicStoreKeyCreateConsoleUser documentation](https://developer.apple.com/documentation/systemconfiguration/scdynamicstorekeycreateconsoleuser) identifies a subscription key for SCDynamicStoreSetNotificationKeys. This corroborates the API signatures but does not replace the executed CI evidence above.
 
 The four native tests verify only:
 - Unknown and invalid UID observations are not represented as an authenticated identity;
@@ -48,3 +48,15 @@ AC-008 and AC-017 remain **P**; AC-023 and AC-032 remain **B**. BAT-102 is **not
 ### Next after R32
 
 CG-P08-013-R33: verify the R32 documentation commit's own CI, then inspect fail-closed observation/cleanup gaps suitable for a deterministic **read-only test fixture**. Do not substitute synthetic tests for actual multi-user GUI runs or assume that a callback is a trusted session authority. Prioritize required user-approved architecture decisions before production integration.
+
+## R33 — fail-closed probe control flow review
+
+R32 commit `6ad94890f8b544970c6b51d52ef099431907e2b3`, CI #145 / Run ID `47871888101` / Attempt 1 / Job ID `146813269861`: all 62 steps succeeded. This revision corrects escaped Markdown code spans and hardens only the existing native test probe.
+
+Review findings: XCTest assertions are nonfatal. Previously a failed notification registration could still lead to a snapshot or run-loop setup; an invalid or uninstalled source could still lead to a run-loop call. R33 registers notification cleanup before attempting registration, explicitly fails and returns on registration failure in both probes, and fails and returns on invalid/uninstalled source. Existing deferred removal and invalidation remain active on early return. No failure is skipped or treated as success. The success-path assertions remain; no hardware control or production authorization is added.
+
+Remaining evidence gap: CI exercises the actual API success path, but does not inject registration failure, source creation failure, source installation failure or cleanup failure. Deterministic test-only fault injection with positive and negative controls is still needed; do not intentionally disrupt the system dynamic store. Callback delivery and real cross-UID behavior remain unverified. S28/P5/B2 unchanged; production permissions remain denied.
+
+### Next after R33
+
+CG-P08-013-R34: verify R33 CI, then add deterministic test-only failure/cleanup coverage if a narrow seam can reuse the actual probe control flow without introducing production architecture or weakening native tests.
