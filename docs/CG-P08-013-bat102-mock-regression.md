@@ -66,5 +66,34 @@ R09 commit `e7acc418f1801f0d2656590b87f3bc1e26e17229`；CI #122 / Run ID 4774268
 ## R10 evidence review
 R08 的 35 項分類維持 S28/P5/B2。AC-008 的 synthetic binding 子條件證據增加，但仍未證明 OS peer authentication、獨立 connection/grant binding 全部負向條件；保守維持 P。AC-014 與 denied/busy 全域 assertion 已有非零 verified revision 不變證據，但 revision 並非真實 native target 值，不能宣稱所有分支或真實 OS 安全驗收通過。AC-023/032 freshness 仍受阻；不得解鎖 production。
 
+R10 commit `d7421d136db0529434280578f4536cf114e828f6`；CI #123 / Run ID 47744656009 / Attempt 1 / main push 成功。
+
+## R11 scope — CI verified
+testConnectionAndGrantBindingProtectsMutationAndPreferences：獨立 connection/sessionID/nonce/nextSequence/wholeGrant mismatch，分別拒絕 prepare、private preference read/write；原始合法 capability 仍可完成新交易。修正僅限 test fixture validate：比對 immutable grant snapshot 的 nonce、nextSequence；非 production authentication 或 live sequence counter。
+Commit `3cb1b6b4ad9e484c6bca440ec3fda2a011ff12cb`；CI #124 / Run ID 47753708067 / Attempt 1 / Job ID 146412175318；62/62 steps、599 XCTest methods、33 BAT-102 tests，0 failures；新增方法 passed。
+
+## R12 scope — CI verified
+testForeignUIDLogoutPreservesConsoleWriterAndPreferences：不同 UID 相同 audit number、同 UID 不同 audit number 的 synthetic logout 不影響合法 prepared writer；foreign logout 在 dispatched/acknowledged 仍保持 transaction、revision、preferences；合法完成且背景 admission denied。未建立真實背景登入。
+Commit `0399f0d126f3298acf91012ccb758cd88cd1cce3`；CI #125 / Run ID 47755353884 / Attempt 1 / Job ID 146417333215；62/62 steps、600 XCTest methods、34 BAT-102 tests，0 failures；新增方法 passed。
+
+## R13 scope — CI verified
+testReconnectAfterVerifiedOrAcknowledgedNeverReplays：verified 後舊 handle/token、舊封包、新 session 重用舊 request ID 均拒絕，合法新交易可完成；acknowledged 後 disconnect 維持 reviewRequired，late readback 不解除 latch，不新增 dispatch 或 revision。與既有 prepared/dispatched reconnect 測試互補；非真實 UI/XPC reconnect。
+Commit `e058e1ee5d5731c7aa7b242af8de1b2154e877bb`；CI #126 / Run ID 47760603227 / Attempt 1 / Job ID 146433903839；62/62 steps、601 XCTest methods、35 BAT-102 tests，0 failures；新增方法 passed。
+
+## R14 evidence review
+本節為 R08 35-case 矩陣的增量更新，保留歷史文件。分類仍 S28/P5/B2；其餘 28 個 S 項維持 R08 證據與限制，不代表正式 OS 或產品驗收。未變更 production source、workflow 或安全政策。
+
+| Case | 分類 | 最新證據與剩餘缺口 |
+|---|---|---|
+| AC-008 | P | R09/R11 補獨立 synthetic identity/connection/grant mismatch 及合法對照；正式 OS peer authentication 未驗證。 |
+| AC-017 | P | R12 補 foreign UID logout 與 audit number collision；未建立真實背景登入或 OS logout provider。 |
+| AC-023 | B | 無獨立 freshness 信任根，不得把 prepared checkpoint 當成未執行的證明。 |
+| AC-030 | P | R07 storeID 與 synthetic host evidence；未持久化可信 host origin。 |
+| AC-032 | B | 有效舊 checkpoint 仍可能在 reopen 被接受；checksum 非 anti-rollback。 |
+| AC-033 | P | 16 輪 RaceGate 並行測試與兩種順序的既有獨立測試；未保證兩種順序在並行測試內各出現，test-only gate 非正式服務鎖。 |
+| AC-035 | P | R13 補 verified/acknowledged reconnect；真實 UI process/XPC transport 未驗證。 |
+
+全域 assertions 增量：R09/R11 增加 denied/busy 的 nonzero synthetic revision 不變、無額外 admission/dispatch、private preference 不變；R12/R13 增加 unrelated logout、reconnect、late readback 不變與 review latch 證據。仍不宣稱所有分支、native target、OS secret isolation、跨 UID 互斥或獨立 restore executor 已驗收。AC-023/032 仍需另行核准 freshness 設計；production XPC、Helper、root、hardware execution 維持 denied。
+
 ## Next
-CG-P08-013-R11：核對 R10 CI，補獨立 connection/grant mismatch 與合法 capability 正向對照；維持既有 OS、journal freshness 與 production denied 限制。
+CG-P08-013-R15：核對 R14 CI；補 AC-033 兩種確定順序的並行 caller 測試，明確標示 test-only ordering 與實際 coordinator 安全證據的界線；不以隨機輪數或測試 gate 代替正式跨 UID 互斥驗收。
