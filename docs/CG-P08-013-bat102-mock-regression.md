@@ -146,3 +146,26 @@ Classification remains S28/P5/B2 per R08/R16. AC-028/034 retain S; AC-008/017/03
 
 ## Next after R21
 CG-P08-013-R22: verify R21 CI; inspect remaining synthetic open-to-prepare ABA cut and add independent regression evidence if absent. Keep freshness architecture decision pending; do not unlock production or claim BAT-102 completion.
+
+
+## R21/R22 — CI verified
+R21 documentation commit `e6f94e9623f2a1dd060263948e85df29ae97e9dc`; CI #134 / Run ID 47812814955 / Attempt 1 / main push success.
+R22 commit `9367e6ae1c72193ec7e04b51c9ce5820fa6b959c`; CI #135 / Run ID 47814675799 / Attempt 1 / Job ID 146613683865 / main push success. Actual build-test log: 606 XCTest methods, 40 BAT-102 methods, zero failures. All four named ABA methods explicitly passed.
+
+## R23 evidence review
+Five identified synthetic ABA cuts now have executed evidence; this supersedes the open-to-prepare gap noted in R21, not the original acceptance requirements.
+
+| Cut | Method suffix (testIndependentTargetOracle...) | Expected and observed through passing assertions |
+|---|---|---|
+| Before open | RejectsPreDispatchABA | Denied admission, zero dispatch |
+| After open, before prepare | RejectsPrePrepareABA | Stale session; repeated prepare and private preference read/write denied; zero admission and dispatch |
+| After prepare, before dispatch | RejectsPreDispatchABA | Aborted before dispatch, writer released, zero dispatch |
+| After dispatch, before ACK | RejectsPreAcknowledgementABA | Review retained through late ACK and confirm; one dispatch |
+| After ACK, before confirm | RejectsPostAcknowledgementABA | Review retained through confirm; one dispatch |
+
+All five cuts assert both users' target unknown, no new revision, denial of subsequent B admission, final oracle value unchanged with generation advanced twice. These are deterministic synthetic observations, not an exhaustive race schedule, durable freshness proof, native readback, or evidence that preference values remained unchanged after revocation (the revoked capability cannot inspect them).
+
+S28/P5/B2 remains unchanged. AC-028/034 retain S. AC-008/017/030/033/035 remain P; AC-023/032 remain B. Existing valid older checkpoint reopen limitation and missing independent native restore spy remain. No production code, workflow, hardware permissions or trust model changes.
+
+## Next after R23
+CG-P08-013-R24: verify R23 CI; inspect the existing verified-state external-conflict test and independent oracle tests for a distinct post-confirmation ABA cut. Add a regression only if absent, preserving historical verified revision while suppressing stale target publication and preventing new dispatch. If already covered, identify the next independent gap rather than repeat coverage. Keep architecture approval pending; do not claim BAT-102 completion.
