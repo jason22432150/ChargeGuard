@@ -1614,6 +1614,46 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         assertSafety(f, dispatches: 1)
     }
 
+    // R24 / AC-028: verified history is not proof of the current target.
+    // Independent synthetic ABA after confirmation must suppress publication.
+    func testIndependentTargetOracleRejectsPostVerificationABA() throws {
+        let oracle = BAT102IndependentTargetOracle()
+        let f = try BAT102Fixture(
+            console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+            allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid],
+            targetOracle: oracle)
+        let session = try f.open(a)
+        let token = try f.prepare(f.request(session), session: session, peer: a)
+        try f.dispatch(token, peer: a)
+        try f.acknowledge(token)
+        XCTAssertNotNil(try f.confirm(token, matches: true))
+        XCTAssertEqual(f.diagnostics().phase, .verified)
+        XCTAssertEqual(f.target(for: a), 1)
+        XCTAssertEqual(f.target(for: b), 1)
+        let next = try f.open(a)
+        let bytes = try f.request(next)
+        let baseline = oracle.sample
+        oracle.externalUpdate(value: 42)
+        oracle.externalUpdate(value: baseline.value)
+        XCTAssertNil(f.target(for: a))
+        XCTAssertNil(f.target(for: b))
+        expectDenied(.staleSession) {
+            _ = try f.prepare(bytes, session: next, peer: a)
+        }
+        expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+        expectDenied(.reviewRequired) { _ = try f.open(a) }
+        switchToB(f)
+        expectDenied(.reviewRequired) { _ = try f.open(b) }
+        XCTAssertEqual(f.diagnostics().phase, .verified)
+        XCTAssertEqual(f.diagnostics().admittedCount, 1)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        XCTAssertEqual(f.targetRevision, 1)
+        XCTAssertNil(f.target(for: b))
+        XCTAssertEqual(oracle.sample.value, baseline.value)
+        XCTAssertEqual(oracle.sample.generation, baseline.generation + 2)
+        assertSafety(f, dispatches: 1)
+    }
+
     // R07 / AC-028/034: change after dispatch must quarantine late readback.
     func testIndependentTargetOracleQuarantinesLateReadback() throws {
         let oracle = BAT102IndependentTargetOracle()
