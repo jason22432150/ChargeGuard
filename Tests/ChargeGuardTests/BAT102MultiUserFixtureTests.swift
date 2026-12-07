@@ -1510,6 +1510,39 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         }
     }
 
+    // R20 / AC-028/034: ABA after dispatch but before ACK must
+    // quarantine late evidence even when the final value equals the baseline.
+    func testIndependentTargetOracleRejectsPreAcknowledgementABA() throws {
+        let oracle = BAT102IndependentTargetOracle()
+        let f = try BAT102Fixture(
+            console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+            allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid],
+            targetOracle: oracle)
+        let session = try f.open(a)
+        let token = try f.prepare(f.request(session), session: session, peer: a)
+        try f.dispatch(token, peer: a)
+        let baseline = oracle.sample
+        oracle.externalUpdate(value: 42)
+        oracle.externalUpdate(value: baseline.value)
+        XCTAssertEqual(oracle.sample.value, baseline.value)
+        XCTAssertNotEqual(oracle.sample.generation, baseline.generation)
+        try f.acknowledge(token)
+        XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+        XCTAssertTrue(f.diagnostics().writerHeld)
+        XCTAssertNil(try f.confirm(token, matches: true))
+        XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+        XCTAssertTrue(f.diagnostics().writerHeld)
+        XCTAssertNil(f.target(for: a))
+        XCTAssertNil(f.target(for: b))
+        XCTAssertEqual(f.targetRevision, 0)
+        XCTAssertEqual(f.diagnostics().admittedCount, 1)
+        switchToB(f)
+        expectDenied(.reviewRequired) { _ = try f.open(b) }
+        XCTAssertEqual(oracle.sample.value, baseline.value)
+        XCTAssertEqual(oracle.sample.generation, baseline.generation + 2)
+        assertSafety(f, dispatches: 1)
+    }
+
     // R18 / AC-028/034: a target changing away and back after ACK
     // is still conflicting evidence because its independent generation changed.
     func testIndependentTargetOracleRejectsPostAcknowledgementABA() throws {
