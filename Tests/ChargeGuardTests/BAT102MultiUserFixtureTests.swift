@@ -991,6 +991,64 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
             expectDenied(.staleSession) { try f.dispatch(token, peer: first) }
         }
     }
+    // R15: two concurrent callers with explicitly ordered entry into the
+    // test-only gate. Bounded waits turn scheduling failures into test failures.
+    // This proves both serializations, not production service synchronization.
+    func testOrderedConcurrentSwitchAndDispatchBothOutcomes() throws {
+        let first = a, next = b
+        for switchFirst in [true, false] {
+            let f = try fixture()
+            let old = try f.open(first)
+            let token = try f.prepare(f.request(old), session: old, peer: first)
+            let gate = RaceGate(f)
+            let queue = DispatchQueue(label: "BAT102.ordered", attributes: .concurrent)
+            let group = DispatchGroup()
+            let ready = DispatchSemaphore(value: 0)
+            let firstDone = DispatchSemaphore(value: 0)
+            queue.async(group: group) {
+                ready.signal()
+                guard firstDone.wait(timeout: .now() + 5) == .success else {
+                    XCTFail("ordered first caller timed out")
+                    return
+                }
+                if switchFirst { gate.dispatch(token, peer: first) }
+                else { gate.switchAndPrepare(next) }
+            }
+            queue.async(group: group) {
+                defer { firstDone.signal() }
+                guard ready.wait(timeout: .now() + 5) == .success else {
+                    XCTFail("second caller did not become ready")
+                    return
+                }
+                if switchFirst { gate.switchAndPrepare(next) }
+                else { gate.dispatch(token, peer: first) }
+            }
+            guard group.wait(timeout: .now() + 15) == .success else {
+                XCTFail("ordered callers did not finish")
+                return
+            }
+            let (admitted, failures) = gate.snapshot()
+            XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
+            XCTAssertEqual(admitted, switchFirst)
+            let state = f.diagnostics()
+            XCTAssertEqual(state.phase, switchFirst ? .prepared : .reviewRequired)
+            XCTAssertEqual(state.admittedCount, switchFirst ? 2 : 1)
+            XCTAssertTrue(state.writerHeld)
+            XCTAssertEqual(f.target(for: first), 0)
+            XCTAssertEqual(f.target(for: next), 0)
+            expectDenied(.staleSession) { try f.dispatch(token, peer: first) }
+            assertSafety(f, dispatches: switchFirst ? 0 : 1)
+            if !switchFirst {
+                expectDenied(.reviewRequired) { _ = try f.open(next) }
+                try f.acknowledge(token)
+                XCTAssertNil(try f.confirm(token, matches: true))
+                XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+                XCTAssertEqual(f.targetRevision, 0)
+                assertSafety(f, dispatches: 1)
+            }
+        }
+    }
+
     // R04: actual current-UID durable store, fresh coordinator instances.
     // No OS service restart, real native state, or anti-rollback guarantee.
     private func durableDirectory() throws -> URL {
