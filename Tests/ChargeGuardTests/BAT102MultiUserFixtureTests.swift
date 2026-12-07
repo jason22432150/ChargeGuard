@@ -30,6 +30,17 @@ private enum BAT102FixtureError: Error, Equatable {
     case denied, staleSession, reviewRequired, incompatibleVersion
 }
 
+// Independent test-only target evidence; not native observation or execution.
+private final class BAT102IndependentTargetOracle {
+    struct Snapshot: Equatable { let generation: Int; let value: Int }
+    private(set) var sample = Snapshot(generation: 1, value: 60)
+    private(set) var reads = 0
+    func read() -> Snapshot { reads += 1; return sample }
+    func externalUpdate(value: Int) {
+        sample = Snapshot(generation: sample.generation + 1, value: value)
+    }
+}
+
 private final class BAT102Fixture {
     struct Session {
         let fixturePeerIdentity: BAT102Peer
@@ -57,6 +68,10 @@ private final class BAT102Fixture {
     private var serviceGeneration: UInt64 = 1
     private var serviceVersion: UInt16 = 2
     private var hostTrusted = true
+    // Test-driver-supplied origin; NOT stored in the actual checkpoint.
+    private let journalHostMatches: Bool
+    private let targetOracle: BAT102IndependentTargetOracle?
+    private let targetBaseline: BAT102IndependentTargetOracle.Snapshot?
     private var externalConflict = false
     private var targetKnown = true
     private var sessions: [UUID: Session] = [:]
@@ -69,7 +84,12 @@ private final class BAT102Fixture {
          authorizedUIDs: Set<UInt32> = [],
          host: BAT102Host = BAT102Host(id: UUID(), generation: 1),
          serviceGeneration: UInt64 = 1,
+         journalOrigin: BAT102Host? = nil,
+         targetOracle: BAT102IndependentTargetOracle? = nil,
          durableCoordinator: OfflineSingleWriterCoordinator? = nil) throws {
+        journalHostMatches = durableCoordinator == nil || journalOrigin == host
+        self.targetOracle = targetOracle
+        targetBaseline = targetOracle?.read()
         self.serviceGeneration = serviceGeneration
         self.host = host
         self.console = console
@@ -174,12 +194,18 @@ private final class BAT102Fixture {
         revokeAll()
     }
 
+    private func detectExternalConflict() {
+        guard !externalConflict, let targetOracle, let targetBaseline else { return }
+        if targetOracle.read() != targetBaseline { observeExternalTargetConflict() }
+    }
+
     private func allowed(_ peer: BAT102Peer) -> Bool {
-        hostTrusted && !sleeping && console.fresh && console.uid == peer.uid &&
+        hostTrusted && journalHostMatches && !sleeping && console.fresh && console.uid == peer.uid &&
             allowlistedPeers.contains(peer) && authorizedUIDs.contains(peer.uid)
     }
 
     func open(_ peer: BAT102Peer, protocolVersion: UInt16 = 2) throws -> Session {
+        detectExternalConflict()
         guard allowed(peer) else { throw BAT102FixtureError.denied }
         guard protocolVersion == 2, serviceVersion == 2 else {
             throw BAT102FixtureError.incompatibleVersion
@@ -222,6 +248,7 @@ private final class BAT102Fixture {
     }
 
     func prepare(_ data: Data, session: Session, peer: BAT102Peer) throws -> OfflineWriterToken {
+        detectExternalConflict()
         try validate(session, peer: peer)
         do {
             let token = try coordinator.prepare(data, on: session.connection, now: now)
@@ -240,6 +267,7 @@ private final class BAT102Fixture {
     }
 
     func dispatch(_ token: OfflineWriterToken, peer: BAT102Peer) throws {
+        detectExternalConflict()
         guard let pending, pending.token === token else { throw BAT102FixtureError.staleSession }
         try validate(pending.session, peer: peer)
         try coordinator.dispatch(token, now: now)
@@ -247,10 +275,12 @@ private final class BAT102Fixture {
 
     // Synthetic executor evidence only. A late ACK cannot clear the review gate.
     func acknowledge(_ token: OfflineWriterToken) throws {
+        detectExternalConflict()
         try coordinator.acknowledge(token, succeeded: true, now: now)
     }
 
     func confirm(_ token: OfflineWriterToken, matches: Bool) throws -> OfflineIPCReply? {
+        detectExternalConflict()
         let reply = try coordinator.confirm(token, matches: matches, now: now)
         if reply != nil {
             targetRevision += 1
@@ -260,7 +290,10 @@ private final class BAT102Fixture {
         return reply
     }
 
-    func target(for _: BAT102Peer) -> Int? { targetKnown ? targetRevision : nil }
+    func target(for _: BAT102Peer) -> Int? {
+        detectExternalConflict()
+        return targetKnown ? targetRevision : nil
+    }
     // Model a caller-scoped private data boundary using a synthetic active
     // capability; the actual UI may eventually use a separate read-only scope.
     // The test driver still sees Session.grant; no OS secret isolation claimed.
@@ -766,10 +799,12 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
     }
 
     private func durableFixture(_ c: OfflineSingleWriterCoordinator, host: BAT102Host,
-                                peer: BAT102Peer, generation: UInt64) throws -> BAT102Fixture {
+                                peer: BAT102Peer, generation: UInt64,
+                                journalOrigin: BAT102Host? = nil) throws -> BAT102Fixture {
         try BAT102Fixture(console: BAT102Console(uid: peer.uid, generation: generation, fresh: true),
                           allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid], host: host,
-                          serviceGeneration: generation, durableCoordinator: c)
+                          serviceGeneration: generation, journalOrigin: journalOrigin ?? host,
+                          durableCoordinator: c)
     }
 
     private func history(_ c: OfflineSingleWriterCoordinator,
@@ -1101,6 +1136,99 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
             XCTAssertEqual(f.targetRevision, 0)
             assertSafety(f, dispatches: 0)
         }
+    }
+
+    // R07 / AC-030 partial: real storeID verification and synthetic host binding.
+    func testDurableJournalRejectsWrongStoreIDAndSyntheticForeignHost() throws {
+        let dir = try durableDirectory(), owner = OfflineFixtureRecoveryOwner(storeID: UUID())
+        let origin = BAT102Host(id: UUID(), generation: 1), id = UUID()
+        let file = dir.appendingPathComponent(OfflineTransactionStore.filename)
+        do {
+            let c = try durableOwner(dir, owner: owner, mode: .provisionNew)
+            let f = try durableFixture(c, host: origin, peer: a, generation: 1)
+            let session = try f.open(a)
+            _ = try f.prepare(f.request(session, id: id), session: session, peer: a)
+            f.logout(a)
+            XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+            assertSafety(f, dispatches: 0)
+        }
+        let before = try Data(contentsOf: file)
+        let otherOwner = OfflineFixtureRecoveryOwner(storeID: UUID())
+        XCTAssertThrowsError(try durableOwner(dir, owner: otherOwner, mode: .reopenExisting)) {
+            XCTAssertEqual($0 as? OfflineWriterError, .storageFailure)
+        }
+        let c = try durableOwner(dir, owner: owner, mode: .reopenExisting)
+        for foreign in [
+            BAT102Host(id: UUID(), generation: 1),
+            BAT102Host(id: origin.id, generation: 2)
+        ] {
+            let f = try durableFixture(c, host: foreign, peer: b, generation: 2,
+                                       journalOrigin: origin)
+            expectDenied(.denied) { _ = try f.open(b) }
+            XCTAssertNil(f.target(for: b))
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            assertSafety(f, dispatches: 0)
+        }
+        let matching = try durableFixture(c, host: origin, peer: b, generation: 2,
+                                          journalOrigin: origin)
+        XCTAssertEqual(try history(c, owner: owner, id: id), .syntheticHistory)
+        XCTAssertNil(matching.target(for: b))
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        assertSafety(matching, dispatches: 0)
+    }
+
+    // R07 / AC-028 partial: independent test-driver observation, no native I/O.
+    func testIndependentTargetOracleBlocksAdmissionAndPreparedDispatch() throws {
+        for changeBeforeOpen in [true, false] {
+            let oracle = BAT102IndependentTargetOracle()
+            let f = try BAT102Fixture(
+                console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+                allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid],
+                targetOracle: oracle)
+            if changeBeforeOpen {
+                oracle.externalUpdate(value: 55)
+                expectDenied(.reviewRequired) { _ = try f.open(a) }
+                XCTAssertEqual(f.diagnostics().admittedCount, 0)
+            } else {
+                let session = try f.open(a)
+                let token = try f.prepare(f.request(session), session: session, peer: a)
+                oracle.externalUpdate(value: 55)
+                expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+                XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+                XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            }
+            XCTAssertEqual(oracle.sample.value, 55)
+            XCTAssertGreaterThan(oracle.reads, 1)
+            XCTAssertNil(f.target(for: a))
+            switchToB(f)
+            expectDenied(.reviewRequired) { _ = try f.open(b) }
+            XCTAssertEqual(f.targetRevision, 0)
+            assertSafety(f, dispatches: 0)
+        }
+    }
+
+    // R07 / AC-028/034: change after dispatch must quarantine late readback.
+    func testIndependentTargetOracleQuarantinesLateReadback() throws {
+        let oracle = BAT102IndependentTargetOracle()
+        let f = try BAT102Fixture(
+            console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+            allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid],
+            targetOracle: oracle)
+        let session = try f.open(a)
+        let token = try f.prepare(f.request(session), session: session, peer: a)
+        try f.dispatch(token, peer: a)
+        oracle.externalUpdate(value: 42)
+        try f.acknowledge(token)
+        XCTAssertNil(try f.confirm(token, matches: true))
+        XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+        XCTAssertTrue(f.diagnostics().writerHeld)
+        XCTAssertNil(f.target(for: a))
+        XCTAssertEqual(f.targetRevision, 0)
+        XCTAssertEqual(oracle.sample.value, 42)
+        XCTAssertGreaterThan(oracle.reads, 2)
+        switchToB(f)
+        expectDenied(.reviewRequired) { _ = try f.open(b) }
+        assertSafety(f, dispatches: 1)
     }
 }
 #endif
