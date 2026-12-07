@@ -182,3 +182,19 @@ Six identified cuts have executed regression evidence, not exhaustive concurrenc
 
 ## Next after R25
 CG-P08-013-R26: verify R25 CI; inspect existing offline coordinator recovery/restore tests and execution boundaries to determine whether an independent test-only restore/dispatch spy can be added without changing production architecture. If not, document the concrete boundary and prioritize a read-only platform feasibility review of remaining OS evidence. Avoid repeating equivalent ABA cuts. Architecture approval remains pending; do not enable hardware mutation or claim BAT-102 completion.
+
+
+## R26 execution boundary review
+Baseline R25 commit `f2824d4e4683766ace83f9c1a0c9510e4409a48d`; CI #138 / Run ID 47821907102 / Attempt 1 / main push success.
+
+Source inspection:
+- OfflineSingleWriterCoordinator.swift: private OfflineMockExecutorSpy is a concrete counter-only struct. Its sole handoff call is in dispatch, after observe, token/phase checks and successful persist, under coordinator lock. diagnostics reads that same count; it is not independent evidence. No executor injection, native callback or restore command dispatch exists in this coordinator; prepare accepts only mockOperation. invalidateActive, close, revokeAll, recoveryQuery and reopen do not invoke handoff. Reopen creates no callback token.
+- OfflineSingleWriterCoordinatorTests, OfflineRecoveryQueryTests and OfflineDurableTransactionTests cover revocation order, replay, expiry, storage failure and durable cuts using diagnostics; durable tests also cover subprocess SIGKILL. They do not establish independent native executor monitoring.
+- MockHardwareBackend.swift implements BatteryBackend but is final, with private seen/revision and explicit mock execute including restoreAdapter/restoreSystem. Readback revision/appliedRequestID can evidence applied mock state, not every attempted call. MockSystemHandover.begin accepts concrete MockHardwareBackend and explicitly executes restoreSystem; verify reads back and releases. MockSystemHandoverTests cover explicit handover, fault and release rules. This is a separate fixture boundary, not connected to BAT102 offline coordinator.
+
+Conclusion: adding a test-driver counter that increments when calling coordinator.dispatch would count attempts, not actual handoffs; a disconnected restore spy with zero calls is vacuous. Injecting a callback/backend into coordinator would change its deliberately counter-only locked execution boundary. Do not add an arbitrary callback under lock or general executor interface solely for coverage. No independent spy implemented; no new acceptance credit. A future approved design must distinguish attempted versus accepted versus applied calls and restore commands, provide an observed positive control, retain atomic revocation/handoff ordering, and exercise denial/recovery paths without native mutation.
+
+S28/P5/B2 unchanged; AC-023/032 blocked, no trust model approval. R26 documentation only, no source or workflow changes.
+
+## Next after R26
+CG-P08-013-R27: verify R26 CI, then conduct read-only macOS platform feasibility review for AC-008/017 (peer identity and console/audit session lifecycle) with official API evidence, explicit deployment/version limits and a non-mutating verification plan. Do not install a helper or choose production transport without approval. Keep independent executor evidence outstanding.
