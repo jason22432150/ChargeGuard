@@ -25,27 +25,144 @@ final class NativeConsoleObservationTests: XCTestCase {
         XCTAssertEqual(classify(hasConsole: true, uid: 501), .uid(501))
     }
 
-    // R29: register only the public console notification key, with no
-    // callback or run loop. Registration is not evidence of event delivery.
+    // Snapshot evidence is diagnostic only. The age budget is a fixture
+    // parameter, not a production freshness policy or trusted clock.
+    private enum SnapshotFailure: String, Equatable {
+        case registration, invalidClock, stale, notificationCleanup
+    }
+
+    private func exerciseSnapshot(
+        register: () -> Bool,
+        clear: () -> Bool,
+        clock: () -> TimeInterval,
+        sample: () -> (Bool, uid_t),
+        maxAge: TimeInterval
+    ) -> (observation: Observation, failures: [SnapshotFailure]) {
+        var observation = Observation.unknown
+        var failures: [SnapshotFailure] = []
+        func probe() {
+            defer {
+                if !clear() { failures.append(.notificationCleanup) }
+            }
+            guard register() else {
+                failures.append(.registration)
+                return
+            }
+            let before = clock()
+            guard before.isFinite, before >= 0, maxAge.isFinite, maxAge >= 0 else {
+                failures.append(.invalidClock)
+                return
+            }
+            let (present, uid) = sample()
+            let after = clock()
+            guard after.isFinite, after >= before else {
+                failures.append(.invalidClock)
+                return
+            }
+            guard after - before <= maxAge else {
+                failures.append(.stale)
+                return
+            }
+            observation = classify(hasConsole: present, uid: uid)
+        }
+        probe()
+        // Never publish a candidate after a failed cleanup.
+        if !failures.isEmpty { observation = .unknown }
+        return (observation, failures)
+    }
+
+    // R29/R35: real public APIs, no callback or run loop.
     func testConsoleNotificationRegistrationAndCleanup() throws {
         let store = try XCTUnwrap(SCDynamicStoreCreate(nil,
             "ChargeGuard.ConsoleObservationTests" as CFString, nil, nil))
         let key = SCDynamicStoreKeyCreateConsoleUser(nil)
-        defer {
-            XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [] as CFArray, nil))
-        }
-        guard SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil) else {
-            XCTFail("Console notification registration failed")
-            return
-        }
-        var uid = uid_t.max
-        let present = SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil
-        switch classify(hasConsole: present, uid: uid) {
+        var actual: (Bool, uid_t)?
+        let result = exerciseSnapshot(
+            register: { SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil) },
+            clear: { SCDynamicStoreSetNotificationKeys(store, [] as CFArray, nil) },
+            clock: { ProcessInfo.processInfo.systemUptime },
+            sample: {
+                var uid = uid_t.max
+                let present = SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil
+                actual = (present, uid)
+                return (present, uid)
+            },
+            maxAge: .greatestFiniteMagnitude
+        )
+        XCTAssertEqual(result.failures, [])
+        let (present, uid) = try XCTUnwrap(actual)
+        switch result.observation {
         case .unknown:
             XCTAssertTrue(!present || uid == 0 || uid == uid_t.max)
         case .uid(let observed):
-            XCTAssertTrue(present && observed != 0 && observed != uid_t.max)
+            XCTAssertTrue(present && observed == uid && observed != 0 && observed != uid_t.max)
         }
+    }
+
+    private func simulateSnapshot(
+        registerOK: Bool = true, clearOK: Bool = true,
+        before: TimeInterval = 10, after: TimeInterval = 11,
+        present: Bool = true, uid: uid_t = 501, maxAge: TimeInterval = 1
+    ) -> (observation: Observation, failures: [SnapshotFailure], calls: [String]) {
+        var calls: [String] = []
+        var ticks = [before, after]
+        let result = exerciseSnapshot(
+            register: { calls.append("register"); return registerOK },
+            clear: { calls.append("clear"); return clearOK },
+            clock: { calls.append("clock"); return ticks.isEmpty ? .nan : ticks.removeFirst() },
+            sample: { calls.append("sample"); return (present, uid) },
+            maxAge: maxAge
+        )
+        return (result.observation, result.failures, calls)
+    }
+
+    func testSnapshotFixtureRegistrationAndCleanupFailuresSuppressEvidence() {
+        let failed = simulateSnapshot(registerOK: false, clearOK: false)
+        XCTAssertEqual(failed.observation, .unknown)
+        XCTAssertEqual(failed.failures, [.registration, .notificationCleanup])
+        XCTAssertEqual(failed.calls, ["register", "clear"])
+        let cleanup = simulateSnapshot(clearOK: false)
+        XCTAssertEqual(cleanup.observation, .unknown)
+        XCTAssertEqual(cleanup.failures, [.notificationCleanup])
+        XCTAssertEqual(cleanup.calls, ["register", "clock", "sample", "clock", "clear"])
+    }
+
+    func testSnapshotFixtureUnknownAndValidEvidence() {
+        for (present, uid) in [(false, uid_t(501)), (true, uid_t(0)), (true, uid_t.max)] {
+            let result = simulateSnapshot(present: present, uid: uid)
+            XCTAssertEqual(result.observation, .unknown)
+            XCTAssertEqual(result.failures, [])
+            XCTAssertEqual(result.calls, ["register", "clock", "sample", "clock", "clear"])
+        }
+        let result = simulateSnapshot()
+        XCTAssertEqual(result.observation, .uid(501))
+        XCTAssertEqual(result.failures, [])
+        XCTAssertEqual(result.calls, ["register", "clock", "sample", "clock", "clear"])
+    }
+
+    func testSnapshotFixtureRejectsInvalidClockAndSlowObservation() {
+        for before in [TimeInterval.nan, .infinity, -1] {
+            let result = simulateSnapshot(before: before)
+            XCTAssertEqual(result.observation, .unknown)
+            XCTAssertEqual(result.failures, [.invalidClock])
+            XCTAssertEqual(result.calls, ["register", "clock", "clear"])
+        }
+        for after in [TimeInterval.nan, .infinity, 9] {
+            let result = simulateSnapshot(after: after)
+            XCTAssertEqual(result.observation, .unknown)
+            XCTAssertEqual(result.failures, [.invalidClock])
+            XCTAssertEqual(result.calls, ["register", "clock", "sample", "clock", "clear"])
+        }
+        for budget in [TimeInterval.nan, .infinity, -1] {
+            let result = simulateSnapshot(maxAge: budget)
+            XCTAssertEqual(result.observation, .unknown)
+            XCTAssertEqual(result.failures, [.invalidClock])
+            XCTAssertEqual(result.calls, ["register", "clock", "clear"])
+        }
+        let slow = simulateSnapshot(after: 11.001)
+        XCTAssertEqual(slow.observation, .unknown)
+        XCTAssertEqual(slow.failures, [.stale])
+        XCTAssertEqual(slow.calls, ["register", "clock", "sample", "clock", "clear"])
     }
 
     // Test-only seam shared by the native probe and deterministic fault fixtures.

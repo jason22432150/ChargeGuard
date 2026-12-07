@@ -74,3 +74,15 @@ S28/P5/B2 unchanged. Actual callback delivery, cross-UID behavior and persistent
 ### Next after R34
 
 CG-P08-013-R35: verify R34 CI and named test results. Review the separate native snapshot registration path for a similarly narrow fault-injection seam, including stale/unknown evidence, without promoting console UID to authentication.
+
+## R35 — snapshot observation fault injection
+
+R34 commit `ab31d905a0d5df0c3c9ddc0d565ab38127dfa9c7`, CI #147 / Run ID `47880169698` / Attempt 1 / Job ID `146842439008`: 62/62 steps succeeded. Actual log confirms 614 XCTest methods, 41 BAT-102 fixture methods, and all seven NativeConsoleObservationTests (including the three R34 additions), zero failures.
+
+The registered native snapshot probe now shares a private synchronous test-only flow with three deterministic fixture tests. Registration failure prevents sampling; cleanup always runs and any recorded failure suppresses the observation. Unknown console, root and sentinel UID remain unknown. Nonfinite, negative or backward clock evidence and invalid duration budgets are rejected; elapsed sample duration exceeding the fixture budget is rejected, while the exact boundary is accepted. The native probe uses the real monotonic uptime and a greatest-finite duration budget to avoid imposing an unapproved production timeout; the independent public API snapshot and callback tests remain unchanged.
+
+The duration check covers only the observed sampling interval, not event freshness, age after return, missed transitions, persistent rollback or trusted session identity. No production freshness timeout is chosen. Synthetic faults do not disrupt SystemConfiguration. No production source, privilege, workflow or hardware changes. S28/P5/B2 unchanged. R35 CI pending.
+
+### Next after R35
+
+CG-P08-013-R36: verify R35 CI and named tests, then review the observation-generation and invalidation contract for a deterministic test-only fixture covering stale evidence after return and transition signals, without selecting a production trust root or enabling mutation.
