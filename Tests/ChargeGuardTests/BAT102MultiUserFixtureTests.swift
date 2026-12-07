@@ -407,6 +407,66 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         assertSafety(f, dispatches: 0)
     }
 
+    // R09: isolate each synthetic Session field while the real capability
+    // remains active. This is not OS peer authentication.
+    func testIndependentSessionBindingsPreserveVerifiedTarget() throws {
+        let f = try fixture()
+        let initial = try f.open(a)
+        let first = try f.prepare(f.request(initial), session: initial, peer: a)
+        try f.dispatch(first, peer: a)
+        try f.acknowledge(first)
+        XCTAssertNotNil(try f.confirm(first, matches: true))
+        let s = try f.open(a)
+        let bytes = try f.request(s)
+        for field in ["uid", "pid", "audit", "consoleUID", "consoleGeneration",
+                      "consoleFresh", "epoch", "power", "hostID", "hostGeneration",
+                      "serviceGeneration", "protocol"] {
+            let altered = BAT102Fixture.Session(
+                fixturePeerIdentity: BAT102Peer(
+                    uid: field == "uid" ? b.uid : a.uid,
+                    pid: field == "pid" ? a.pid + 1 : a.pid,
+                    auditSession: field == "audit" ? a.auditSession + 1 : a.auditSession),
+                console: BAT102Console(
+                    uid: field == "consoleUID" ? b.uid : s.console.uid,
+                    generation: s.console.generation + (field == "consoleGeneration" ? 1 : 0),
+                    fresh: field == "consoleFresh" ? !s.console.fresh : s.console.fresh),
+                authorizationEpoch: s.authorizationEpoch + (field == "epoch" ? 1 : 0),
+                powerGeneration: s.powerGeneration + (field == "power" ? 1 : 0),
+                host: BAT102Host(id: field == "hostID" ? UUID() : s.host.id,
+                                 generation: s.host.generation + (field == "hostGeneration" ? 1 : 0)),
+                serviceGeneration: s.serviceGeneration + (field == "serviceGeneration" ? 1 : 0),
+                protocolVersion: s.protocolVersion + (field == "protocol" ? 1 : 0),
+                connection: s.connection, grant: s.grant)
+            XCTAssertThrowsError(try f.prepare(bytes, session: altered, peer: a), field) {
+                XCTAssertEqual($0 as? BAT102FixtureError, .staleSession, field)
+            }
+            XCTAssertEqual(f.target(for: a), 1, field)
+            XCTAssertEqual(f.target(for: b), 1, field)
+            XCTAssertEqual(f.diagnostics().admittedCount, 1, field)
+            XCTAssertEqual(f.diagnostics().phase, .verified, field)
+            XCTAssertFalse(f.diagnostics().writerHeld, field)
+            assertSafety(f, dispatches: 1)
+        }
+        // Positive control: identical packet and original session still work.
+        let valid = try f.prepare(bytes, session: s, peer: a)
+        let second = try f.open(a)
+        XCTAssertThrowsError(try f.prepare(f.request(second), session: second, peer: a)) {
+            XCTAssertEqual($0 as? OfflineWriterError, .busy)
+        }
+        XCTAssertEqual(f.target(for: a), 1)
+        XCTAssertEqual(f.target(for: b), 1)
+        XCTAssertEqual(f.diagnostics().admittedCount, 2)
+        XCTAssertTrue(f.diagnostics().writerHeld)
+        assertSafety(f, dispatches: 1)
+        try f.dispatch(valid, peer: a)
+        try f.acknowledge(valid)
+        XCTAssertNotNil(try f.confirm(valid, matches: true))
+        XCTAssertEqual(f.target(for: a), 2)
+        XCTAssertEqual(f.target(for: b), 2)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        assertSafety(f, dispatches: 2)
+    }
+
     // BAT102-AC-009/010/011/012: FUS, background denial and actual codec/session checks.
     func testSwitchRequiresFreshExplicitlyAuthorizedHandshake() throws {
         let f = try fixture(authorized: [a.uid])
