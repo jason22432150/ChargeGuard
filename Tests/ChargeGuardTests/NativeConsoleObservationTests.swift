@@ -45,6 +45,35 @@ final class NativeConsoleObservationTests: XCTestCase {
         }
     }
 
+    // R30: exercise callback-capable source lifecycle without generating
+    // a system event. No delivery or logout semantics are inferred.
+    func testConsoleCallbackSourceLifecycle() throws {
+        let callback: SCDynamicStoreCallBack = { _, _, _ in }
+        let store = try XCTUnwrap(SCDynamicStoreCreate(nil,
+            "ChargeGuard.ConsoleCallbackTests" as CFString, callback, nil))
+        let key = SCDynamicStoreKeyCreateConsoleUser(nil)
+        XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil))
+        defer {
+            XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [] as CFArray, nil))
+        }
+        let source = try XCTUnwrap(SCDynamicStoreCreateRunLoopSource(nil, store, 0))
+        let loop = CFRunLoopGetCurrent()
+        let mode = "ChargeGuard.ConsoleCallbackTests" as CFString
+        defer {
+            CFRunLoopRemoveSource(loop, source, mode)
+            CFRunLoopSourceInvalidate(source)
+        }
+        XCTAssertTrue(CFRunLoopSourceIsValid(source))
+        CFRunLoopAddSource(loop, source, mode)
+        XCTAssertTrue(CFRunLoopContainsSource(loop, source, mode))
+        // A bounded run in an isolated mode; no event is required.
+        _ = CFRunLoopRunInMode(mode, 0.01, true)
+        CFRunLoopRemoveSource(loop, source, mode)
+        XCTAssertFalse(CFRunLoopContainsSource(loop, source, mode))
+        CFRunLoopSourceInvalidate(source)
+        XCTAssertFalse(CFRunLoopSourceIsValid(source))
+    }
+
     func testPublicConsoleObservationAPIIsReadOnly() {
         let before = ProcessInfo.processInfo.systemUptime
         var uid = uid_t.max
