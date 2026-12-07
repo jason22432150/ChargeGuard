@@ -1474,6 +1474,42 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         }
     }
 
+    // R19 / AC-028: equal values cannot hide a changed generation before
+    // admission or dispatch. This remains synthetic, not native readback.
+    func testIndependentTargetOracleRejectsPreDispatchABA() throws {
+        for changeBeforeOpen in [true, false] {
+            let oracle = BAT102IndependentTargetOracle()
+            let f = try BAT102Fixture(
+                console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+                allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid],
+                targetOracle: oracle)
+            let baseline = oracle.sample
+            if changeBeforeOpen {
+                oracle.externalUpdate(value: 42)
+                oracle.externalUpdate(value: baseline.value)
+                expectDenied(.reviewRequired) { _ = try f.open(a) }
+                XCTAssertEqual(f.diagnostics().admittedCount, 0)
+            } else {
+                let session = try f.open(a)
+                let token = try f.prepare(f.request(session), session: session, peer: a)
+                oracle.externalUpdate(value: 42)
+                oracle.externalUpdate(value: baseline.value)
+                expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+                XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+                XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            }
+            XCTAssertFalse(f.diagnostics().writerHeld)
+            XCTAssertNil(f.target(for: a))
+            XCTAssertNil(f.target(for: b))
+            switchToB(f)
+            expectDenied(.reviewRequired) { _ = try f.open(b) }
+            XCTAssertEqual(f.targetRevision, 0)
+            XCTAssertEqual(oracle.sample.value, baseline.value)
+            XCTAssertEqual(oracle.sample.generation, baseline.generation + 2)
+            assertSafety(f, dispatches: 0)
+        }
+    }
+
     // R18 / AC-028/034: a target changing away and back after ACK
     // is still conflicting evidence because its independent generation changed.
     func testIndependentTargetOracleRejectsPostAcknowledgementABA() throws {
