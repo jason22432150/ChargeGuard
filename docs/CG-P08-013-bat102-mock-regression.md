@@ -97,3 +97,27 @@ Commit `e058e1ee5d5731c7aa7b242af8de1b2154e877bb`；CI #126 / Run ID 47760603227
 
 ## Next
 CG-P08-013-R15：核對 R14 CI；補 AC-033 兩種確定順序的並行 caller 測試，明確標示 test-only ordering 與實際 coordinator 安全證據的界線；不以隨機輪數或測試 gate 代替正式跨 UID 互斥驗收。
+
+## R15 scope — CI verified
+新增 testOrderedConcurrentSwitchAndDispatchBothOutcomes，兩個 concurrent callers 以 semaphore 明確安排 switch-first 與 dispatch-first；各自檢查 phase、admission count、writer ownership、target、stale token denial 與 executor count，dispatch-first 另檢查 late ACK/readback 不解除 review。這是 test-only gate 的兩種序列順序，不是 production gate 或真正跨 UID 競態。
+Commit `f4878007f5111392674e3c10ead9685cd8b862c0`；CI #128 / Run ID 47772761730 / Attempt 1 / Job ID 146472806776；main push，workflow success。實際 job log：36 BAT-102 tests、602 XCTest methods，均 0 failures。
+
+## R16 integration evidence review
+基準 R15 commit 與 CI #128；比對 R08 完整 35-case 矩陣、R14 增量與 R15 新測試。沿用保守分類 **S28/P5/B2**，不等於產品完成率。其餘 28 S 項沿用 R08，未重新宣稱所有 global assertions 通過。R15 補足 AC-033 的兩個確定順序，但正式服務 gate 缺口仍在，維持 P。
+
+| Case | Status | Remaining evidence |
+|---|---|---|
+| AC-008 | P | R09/R11 synthetic bindings 已補；OS-enforced peer authentication 未驗證。 |
+| AC-017 | P | R12 foreign UID/audit collision 已補；真實背景 session/logout provider 未驗證。 |
+| AC-023 | B | 缺獨立 freshness 信任根，不能安全證明 reopen prepared 未 dispatch。 |
+| AC-030 | P | storeID mismatch 已測；可信且持久化的 Host origin 未驗證。 |
+| AC-032 | B | 有效舊 checkpoint reopen 仍可能被接受；checksum 非 anti-rollback。 |
+| AC-033 | P | R15 明確覆蓋兩個 ordered concurrent caller outcomes；test-only serialization 不證明正式服務跨 process/UID single writer。 |
+| AC-035 | P | R13 補 reconnect phase coverage；真實 UI restart/XPC transport 未驗證。 |
+
+全域 assertions：R15 加強 stale dispatch denial、single writer、target 不變、late evidence 保留 review gate 與 mock dispatch count；沿用 R08/R14 對全域覆蓋、獨立 restore spy、native state、OS secret isolation 的限制。不得以測試數量替代驗收條件。
+
+R16 只更新文件；不修改 production source、測試或 workflow，不選定新信任根、不開啟 XPC/Helper/root/hardware mutation。R16 CI 須於本文件提交後另行核對。
+
+## Next after R16
+CG-P08-013-R17：先核對 R16 CI，再整理 AC-023/032 freshness/anti-rollback 候選方案與可驗證的 crash-cut、host/store binding、失聯及回滾拒絕條件；僅設計比較，重大架構選擇須由專案擁有者核准。未取得可信 freshness 前不得放寬 reviewRequired 或宣稱 BAT-102 結案。
