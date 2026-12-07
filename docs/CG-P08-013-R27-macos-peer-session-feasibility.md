@@ -20,3 +20,31 @@ AC-008/017 remain P; S28/P5/B2 unchanged. No actual macOS probe, SDK compile, si
 
 ## Next
 CG-P08-013-R28: verify R27 CI; inspect existing console/session observation utilities and add a standalone non-mutating SDK/console observation test only if absent, without changing transport or production permissions. Actual multi-user GUI test remains separate.
+
+
+## R32 — native console API evidence reconciliation (2026-12-08)
+
+This section integrates **executed CI evidence** for the R28–R31 test-only probes; it does not approve a production session observer, authenticate an XPC peer, or close BAT-102. The baseline remains R27 and the acceptance matrix remains **S28/P5/B2** (28 offline-evidenced, 5 partial, 2 blocked).
+
+| Revision | Commit / observed CI | Read-only scope |
+|---|---|---|
+| R28 | \`c1bbe16ca6722c3f385d3811c1d105a0915705fc\`, CI #141, Run ID \`47845540094\`, Attempt 1, success | SCDynamicStoreCopyConsoleUser and SCDynamicStoreKeyCreateConsoleUser API compilation, unknown/UID classification; 609 XCTest, 0 failures. |
+| R29 | \`4f1303b99ea0f6497d5ed4b43ac8e6ba4321f545\`, CI #142, Run ID \`47847443722\`, Attempt 1, success | Console key subscription registration and cleanup; 610 XCTest, 0 failures. |
+| R30 | \`615073c5ca8750d30ff514274757661834e4760d\`, CI #143, Run ID \`47853376907\`, Attempt 1, failure | Added callback source/run-loop lifecycle probe, but XCTest compilation failed because CFString was passed where CFRunLoopMode was required. No execution claim. |
+| R31 | \`e816f194e5768ee281bb605302824af8f8a42b0c\`, CI #144, Run ID \`47856792438\`, Attempt 1 failure/cancelled before a runner executed any steps; **Attempt 2 success**, Job ID \`146809666152\` | Replaced the mode with CFRunLoopMode(rawValue: CFString). Actual runner log: all **62/62 steps**, **611/611 XCTest**, **41/41 BAT-102 synthetic tests**, and **4/4 NativeConsoleObservationTests** passed, with zero failures. |
+
+Apple's [CFRunLoopMode documentation](https://developer.apple.com/documentation/corefoundation/cfrunloopmode) defines \`init(rawValue: CFString)\`; [SCDynamicStoreKeyCreateConsoleUser documentation](https://developer.apple.com/documentation/systemconfiguration/scdynamicstorekeycreateconsoleuser) identifies a subscription key for SCDynamicStoreSetNotificationKeys. This corroborates the API signatures but does not replace the executed CI evidence above.
+
+The four native tests verify only:
+- Unknown and invalid UID observations are not represented as an authenticated identity;
+- public console snapshot and key APIs can be called without a write request;
+- registration and removal of the console notification key in a local dynamic-store session;
+- creation, installation, bounded run, removal and invalidation of a callback-capable run-loop source in a custom mode, **without generating a real console event**.
+
+**Not verified:** actual callback delivery/order, rapid A→B→A fast-user-switch transitions, background logout, sleep/wake or observer restart, missed/coalesced notification recovery, cross-UID OS-enforced peer identity, code-signature mutual requirements, machine-wide locking, a trusted freshness/anti-rollback authority, independent hardware/restore executor traces, or a supported production Helper/XPC deployment. Console UID alone cannot authorize mutation. No production source, app permissions, service registration, workflow or hardware mutation changed for R32.
+
+AC-008 and AC-017 remain **P**; AC-023 and AC-032 remain **B**. BAT-102 is **not accepted**. Production XPC/Helper/root and physical charge/discharge writes remain denied; any selection of a new freshness trust root or service/privilege architecture requires separate owner approval.
+
+### Next after R32
+
+CG-P08-013-R33: verify the R32 documentation commit's own CI, then inspect fail-closed observation/cleanup gaps suitable for a deterministic **read-only test fixture**. Do not substitute synthetic tests for actual multi-user GUI runs or assume that a callback is a trusted session authority. Prioritize required user-approved architecture decisions before production integration.
