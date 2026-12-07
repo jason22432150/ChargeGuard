@@ -96,6 +96,11 @@ private final class BAT102Fixture {
     func setAuthorizedUIDs(_ uids: Set<UInt32>) {
         guard uids != authorizedUIDs else { return }
         authorizedUIDs = uids
+        advanceAuthorizationEpoch()
+    }
+
+    // Policy evidence may change even when the allowed UID set is unchanged.
+    func advanceAuthorizationEpoch() {
         epoch += 1
         revokeAll()
     }
@@ -208,17 +213,30 @@ private final class BAT102Fixture {
         else { throw BAT102FixtureError.staleSession }
     }
 
-    func request(_ session: Session, sequence: UInt64 = 1, id: UUID = UUID()) throws -> Data {
+    // Trusted test driver packet builder; not a caller-facing secret getter.
+    func request(_ session: Session, sequence: UInt64 = 1, id: UUID = UUID(),
+                 nonce: String? = nil) throws -> Data {
         try OfflineIPCCodec.encodeRequest(OfflineIPCRequest(requestID: id,
-            sessionID: session.grant.sessionID, nonce: session.grant.nonce,
+            sessionID: session.grant.sessionID, nonce: nonce ?? session.grant.nonce,
             sequence: sequence, command: .mockOperation(.hysteresis)))
     }
 
     func prepare(_ data: Data, session: Session, peer: BAT102Peer) throws -> OfflineWriterToken {
         try validate(session, peer: peer)
-        let token = try coordinator.prepare(data, on: session.connection, now: now)
-        pending = (token, session)
-        return token
+        do {
+            let token = try coordinator.prepare(data, on: session.connection, now: now)
+            pending = (token, session)
+            return token
+        } catch let error as OfflineSessionError {
+            // The actual session manager invalidates wrong session/nonce.
+            // Do not leave a synthetic preference capability usable afterward.
+            switch error {
+            case .wrongSession, .wrongNonce, .expired, .unknownConnection, .noSession:
+                disconnect(session)
+            default: break
+            }
+            throw error
+        }
     }
 
     func dispatch(_ token: OfflineWriterToken, peer: BAT102Peer) throws {
@@ -243,9 +261,20 @@ private final class BAT102Fixture {
     }
 
     func target(for _: BAT102Peer) -> Int? { targetKnown ? targetRevision : nil }
-    func preference(for peer: BAT102Peer) -> String? { preferences[peer.uid] }
-    func setPreference(_ value: String, for peer: BAT102Peer) {
-        preferences[peer.uid] = value
+    // Model a caller-scoped private data boundary using a synthetic active
+    // capability; the actual UI may eventually use a separate read-only scope.
+    // The test driver still sees Session.grant; no OS secret isolation claimed.
+    func preference(for uid: UInt32, session: Session, peer: BAT102Peer) throws -> String? {
+        try validate(session, peer: peer)
+        guard uid == peer.uid else { throw BAT102FixtureError.denied }
+        return preferences[uid]
+    }
+
+    func setPreference(_ value: String, for uid: UInt32, session: Session,
+                       peer: BAT102Peer) throws {
+        try validate(session, peer: peer)
+        guard uid == peer.uid else { throw BAT102FixtureError.denied }
+        preferences[uid] = value
     }
     func diagnostics() -> OfflineWriterDiagnostics { coordinator.diagnostics() }
 }
@@ -284,9 +313,8 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
     // BAT102-AC-001/002: synthetic shared revision and per-user preference.
     func testSharedVerifiedRevisionAndIsolatedPreferences() throws {
         let f = try fixture()
-        f.setPreference("zh-Hant", for: a)
-        f.setPreference("en", for: b)
         let s = try f.open(a)
+        try f.setPreference("zh-Hant", for: a.uid, session: s, peer: a)
         let token = try f.prepare(f.request(s), session: s, peer: a)
         try f.dispatch(token, peer: a)
         try f.acknowledge(token)
@@ -297,8 +325,12 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         switchToB(f)
         XCTAssertEqual(f.target(for: a), 1)
         XCTAssertEqual(f.target(for: b), 1)
-        XCTAssertEqual(f.preference(for: a), "zh-Hant")
-        XCTAssertEqual(f.preference(for: b), "en")
+        let second = try f.open(b)
+        try f.setPreference("en", for: b.uid, session: second, peer: b)
+        XCTAssertEqual(try f.preference(for: b.uid, session: second, peer: b), "en")
+        f.setConsole(BAT102Console(uid: a.uid, generation: 3, fresh: true))
+        let fresh = try f.open(a)
+        XCTAssertEqual(try f.preference(for: a.uid, session: fresh, peer: a), "zh-Hant")
         XCTAssertEqual(f.diagnostics().phase, .verified)
         XCTAssertFalse(f.diagnostics().writerHeld)
         assertSafety(f, dispatches: 1)
@@ -916,6 +948,158 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
                 XCTAssertEqual(c.diagnostics().mockDispatchCount, 0)
                 XCTAssertFalse(c.diagnostics().productionAvailable)
             }
+        }
+    }
+    // R06 / AC-002: private preference caller and subject must match.
+    func testPrivatePreferencesDenyForeignAndRevokedCapabilities() throws {
+        let f = try fixture()
+        let first = try f.open(a)
+        try f.setPreference("A-private", for: a.uid, session: first, peer: a)
+        expectDenied(.denied) { _ = try f.preference(for: b.uid, session: first, peer: a) }
+        expectDenied(.denied) { try f.setPreference("bad", for: b.uid, session: first, peer: a) }
+        expectDenied(.staleSession) { _ = try f.preference(for: a.uid, session: first, peer: b) }
+        switchToB(f)
+        let second = try f.open(b)
+        XCTAssertNil(try f.preference(for: b.uid, session: second, peer: b))
+        try f.setPreference("B-private", for: b.uid, session: second, peer: b)
+        expectDenied(.denied) { _ = try f.preference(for: a.uid, session: second, peer: b) }
+        expectDenied(.denied) { try f.setPreference("bad", for: a.uid, session: second, peer: b) }
+        expectDenied(.staleSession) { _ = try f.preference(for: a.uid, session: first, peer: a) }
+        f.setConsole(BAT102Console(uid: a.uid, generation: 3, fresh: true))
+        let fresh = try f.open(a)
+        XCTAssertEqual(try f.preference(for: a.uid, session: fresh, peer: a), "A-private")
+        f.setConsole(BAT102Console(uid: b.uid, generation: 4, fresh: true))
+        let last = try f.open(b)
+        XCTAssertEqual(try f.preference(for: b.uid, session: last, peer: b), "B-private")
+        XCTAssertEqual(f.targetRevision, 0)
+        XCTAssertEqual(f.diagnostics().admittedCount, 0)
+        assertSafety(f, dispatches: 0)
+    }
+
+    // AC-012: wrong nonce with otherwise fresh session ID and request.
+    func testOldNonceCannotAuthenticateNewUserAndRevokesCapability() throws {
+        let f = try fixture()
+        let first = try f.open(a)
+        switchToB(f)
+        let second = try f.open(b)
+        try f.setPreference("B-private", for: b.uid, session: second, peer: b)
+        let bad = try f.request(second, nonce: first.grant.nonce)
+        XCTAssertThrowsError(try f.prepare(bad, session: second, peer: b)) {
+            XCTAssertEqual($0 as? OfflineSessionError, .wrongNonce)
+        }
+        expectDenied(.staleSession) { _ = try f.preference(for: b.uid, session: second, peer: b) }
+        expectDenied(.staleSession) { _ = try f.prepare(f.request(second), session: second, peer: b) }
+        let fresh = try f.open(b)
+        XCTAssertNotEqual(second.grant.nonce, fresh.grant.nonce)
+        XCTAssertEqual(try f.preference(for: b.uid, session: fresh, peer: b), "B-private")
+        XCTAssertEqual(f.diagnostics().admittedCount, 0)
+        XCTAssertEqual(f.targetRevision, 0)
+        assertSafety(f, dispatches: 0)
+    }
+
+    // AC-012: sequence and request ID errors isolated from wrong nonce/session.
+    func testDuplicateRequestAndOutOfOrderSequenceNeverDispatch() throws {
+        let f = try fixture()
+        let s = try f.open(a)
+        let id = UUID()
+        let data = try f.request(s, id: id)
+        let token = try f.prepare(data, session: s, peer: a)
+        try f.dispatch(token, peer: a)
+        try f.acknowledge(token)
+        XCTAssertNotNil(try f.confirm(token, matches: true))
+        XCTAssertThrowsError(try f.prepare(data, session: s, peer: a)) {
+            XCTAssertEqual($0 as? OfflineSessionError, .replay)
+        }
+        for sequence: UInt64 in [1, 3, UInt64.max] {
+            XCTAssertThrowsError(try f.prepare(f.request(s, sequence: sequence), session: s, peer: a)) {
+                XCTAssertEqual($0 as? OfflineSessionError, .invalidSequence)
+            }
+        }
+        XCTAssertEqual(f.targetRevision, 1)
+        XCTAssertEqual(f.diagnostics().admittedCount, 1)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        assertSafety(f, dispatches: 1)
+        let next = try f.prepare(f.request(s, sequence: 2), session: s, peer: a)
+        XCTAssertFalse(next === token)
+        XCTAssertEqual(f.diagnostics().admittedCount, 2)
+        XCTAssertEqual(f.diagnostics().phase, .prepared)
+        assertSafety(f, dispatches: 1)
+    }
+
+    // AC-018/029: all active handles revoked even when UID allowlist unchanged.
+    func testConsoleLossOrEpochChangeRevokesAllActiveHandles() throws {
+        for loseConsole in [true, false] {
+            let f = try fixture()
+            let sessions = try (0..<3).map { _ in try f.open(a) }
+            let token = try f.prepare(f.request(sessions[0]), session: sessions[0], peer: a)
+            if loseConsole {
+                f.setConsole(BAT102Console(uid: nil, generation: 2, fresh: false))
+                expectDenied(.denied) { _ = try f.open(a) }
+            } else { f.advanceAuthorizationEpoch() }
+            for old in sessions {
+                expectDenied(.staleSession) { _ = try f.prepare(f.request(old), session: old, peer: a) }
+                expectDenied(.staleSession) { _ = try f.preference(for: a.uid, session: old, peer: a) }
+            }
+            expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+            XCTAssertEqual(f.diagnostics().phase, .abortedBeforeDispatch)
+            XCTAssertFalse(f.diagnostics().writerHeld)
+            if loseConsole {
+                f.setConsole(BAT102Console(uid: a.uid, generation: 3, fresh: true))
+            }
+            let fresh = try f.open(a)
+            XCTAssertFalse(sessions.contains { $0.grant.sessionID == fresh.grant.sessionID })
+            if !loseConsole {
+                XCTAssertNotEqual(fresh.authorizationEpoch, sessions[0].authorizationEpoch)
+            }
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            XCTAssertEqual(f.targetRevision, 0)
+            assertSafety(f, dispatches: 0)
+        }
+    }
+
+    // AC-013: competing synthetic UIDs with a fixed current console A.
+    // Unlike the switch/dispatch race, both callers request new admission.
+    private final class AdmissionGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let fixture: BAT102Fixture
+        private var results: [UInt32: String] = [:]
+        init(_ fixture: BAT102Fixture) { self.fixture = fixture }
+
+        func submit(_ peer: BAT102Peer) {
+            lock.lock()
+            defer { lock.unlock() }
+            do {
+                let session = try fixture.open(peer)
+                _ = try fixture.prepare(fixture.request(session), session: session, peer: peer)
+                results[peer.uid] = "admitted"
+            } catch BAT102FixtureError.denied {
+                results[peer.uid] = "denied"
+            } catch {
+                results[peer.uid] = "unexpected: \(error)"
+            }
+        }
+
+        func snapshot() -> [UInt32: String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return results
+        }
+    }
+
+    func testConcurrentDifferentUIDAdmissionOnlyConsoleUserAccepted() throws {
+        let first = a, second = b
+        for _ in 0..<16 {
+            let f = try fixture()
+            let gate = AdmissionGate(f)
+            DispatchQueue.concurrentPerform(iterations: 2) { index in
+                gate.submit(index == 0 ? first : second)
+            }
+            XCTAssertEqual(gate.snapshot(), [first.uid: "admitted", second.uid: "denied"])
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            XCTAssertEqual(f.diagnostics().phase, .prepared)
+            XCTAssertTrue(f.diagnostics().writerHeld)
+            XCTAssertEqual(f.targetRevision, 0)
+            assertSafety(f, dispatches: 0)
         }
     }
 }

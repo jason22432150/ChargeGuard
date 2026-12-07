@@ -38,7 +38,14 @@ CG-P08-013-R01 commit `5bb16a7722ce8af9fff97e113d7c3b1bfc2efd57`；CI #114 / Run
 ### AC-023 / AC-032 limits
 Prepared checkpoint 本身不證明 freshness，故保留 reviewRequired，不能標成 AC-023 完成。Live owner 可辨識 bytes 變化；有效舊 checkpoint 在 owner teardown 後仍可能被接受，新增 regression 明確記錄此限制（不嘗試 mutation）。Checksum 不是 anti-rollback。此輪不導入 production store、witness 或 root。AC-032 freshness 子條件尚未完成。
 ## R05 review
-[逐項 35 cases 與全域 assertions 整合安全審查](CG-P08-013-R05-integration-review.md)。依保守證據分類：S=22、P=11、B=2；不是功能完成率。P08-013 尚未結案，正式 XPC、Helper、root 與 hardware execution 維持 denied。R05 文件 commit CI 待驗。
+[逐項 35 cases 與全域 assertions 整合安全審查](CG-P08-013-R05-integration-review.md)。依保守證據分類：S=22、P=11、B=2；不是功能完成率。P08-013 尚未結案，正式 XPC、Helper、root 與 hardware execution 維持 denied。R05 commit `58b2e6ff18a43cba3987e3f5c442844fa8fede8e`；CI #118 / Run ID 47727213355 / Job ID 146328141192 / success；實際 log：62 steps success、589 XCTest methods、0 failures，BAT102 suite success。Run Attempt 未提供。
 
+## R06 scope
+新增 5 XCTest methods（累計 28），修改原 shared revision/preference 測試，移除任意 peer 的 preference getter/setter，改用 caller + session + subject UID 檢查。測試用 active mutation session 作為 synthetic private-data capability，並非正式 UI 權限設計；trusted test driver 仍可見 Session.grant，未實作 OS secret isolation。wrongNonce/wrongSession 等底層 session invalidation 同步清除 fixture handle，避免殘留 private capability。未改 runtime/CI。
+- AC-002: testPrivatePreferencesDenyForeignAndRevokedCapabilities，驗證 foreign subject/peer、revoked session 與雙向資料不被覆蓋。
+- AC-012: testOldNonceCannotAuthenticateNewUserAndRevokesCapability、testDuplicateRequestAndOutOfOrderSequenceNeverDispatch，測 isolated nonce、request ID、stale/gap/large sequence 與正確下一序號。
+- AC-018/029: testConsoleLossOrEpochChangeRevokesAllActiveHandles，3 active handles，包含 UID policy set unchanged 的 epoch bump。
+- AC-013: testConcurrentDifferentUIDAdmissionOnlyConsoleUserAccepted，16 rounds concurrent callers 經 test-only gate；固定 console A，B denied，exact one admitted；非 OS 跨 UID 或 production lock。
+所有新增證據待 R06 CI；R05 分類 S22/P11/B2 暫不改判。AC-023/032 freshness、防回滾及正式 secret isolation 仍未解決。
 ## Next
-CG-P08-013-R06：核對 R05 CI，補 caller-scoped synthetic privacy、multi-handle revoke 與 replay/global assertions；freshness/anti-rollback 需獨立證據與決策，不擅自放寬安全閘門。
+CG-P08-013-R07：核對 R06 CI，審查新增證據與尚缺之 test coverage，優先補 fixture host/journal identity 與獨立 conflict oracle，保持 production denied；anti-rollback 需另行決策及證據。
