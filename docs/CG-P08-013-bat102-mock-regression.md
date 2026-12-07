@@ -54,8 +54,17 @@ R06 commit `e1d42cac445ec23c5b80fc4c63937fd8e355d557`；CI #119 / Run ID 4772895
 - AC-023/032 的 freshness/anti-rollback 仍受阻。checksum、storeID、測試來源參數都不足以建立信任根；prepared reopen 仍 reviewRequired，valid old checkpoint reopen 風險存在。
 - R07 commit `97bd6c30c3e5c46637932c2fabd269fa1bb62f8f`；CI #120 / Run ID 47731223855 / Attempt 1 / Job ID 146340807846 成功；實際 log 597 XCTest methods、31 BAT-102 tests、0 failures，62/62 steps success。BAT-102 未結案，正式 XPC、Helper、root、hardware execution 仍 denied。
 
-## R08 review — CI pending
+## R08 review — CI verified
 [現行 35 項安全驗收矩陣](CG-P08-013-R08-integration-review.md)：S28/P5/B2（離線證據分類，非產品完成率）。AC-023/032 仍受阻，production denied。
 
+R08 commit `c53c940e71ca4e3808b9859afd137fbee8ef9522`；CI #121 / Run ID 47733690621 / Attempt 1 / push main 成功。
+
+## R09 scope — CI verified
+新增 testIndependentSessionBindingsPreserveVerifiedTarget：在 active synthetic session 中逐一改動 UID/PID/audit、console UID/generation/freshness、authorization epoch、power generation、host ID/generation、service generation、protocol version，共 12 個獨立負向情境。每次拒絕保持 synthetic verified revision、admitted count、dispatch count、phase 與 writer ownership 不變；原始封包仍可合法 prepare，第二 connection busy 不改 revision 或新增 admission，原 writer 可正常完成。沒有變更 production source 或 workflow。
+R09 commit `e7acc418f1801f0d2656590b87f3bc1e26e17229`；CI #122 / Run ID 47742685562 / Attempt 1 / Job ID 146377323137；main push，62/62 steps success；實際 macOS log 確認新增方法 passed，32 BAT-102 tests、598 XCTest methods，均 0 failures。
+
+## R10 evidence review
+R08 的 35 項分類維持 S28/P5/B2。AC-008 的 synthetic binding 子條件證據增加，但仍未證明 OS peer authentication、獨立 connection/grant binding 全部負向條件；保守維持 P。AC-014 與 denied/busy 全域 assertion 已有非零 verified revision 不變證據，但 revision 並非真實 native target 值，不能宣稱所有分支或真實 OS 安全驗收通過。AC-023/032 freshness 仍受阻；不得解鎖 production。
+
 ## Next
-CG-P08-013-R09：核對 R08 CI，補 AC-008 binding 負向測試及 denied/busy 不變量。
+CG-P08-013-R11：核對 R10 CI，補獨立 connection/grant mismatch 與合法 capability 正向對照；維持既有 OS、journal freshness 與 production denied 限制。
