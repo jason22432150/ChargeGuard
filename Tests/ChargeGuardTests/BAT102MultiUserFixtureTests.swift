@@ -796,6 +796,58 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
             assertSafety(f, dispatches: dispatched ? 1 : 0)
         }
     }
+    // R13: reconnect after terminal success, or after acknowledgement without
+    // verified readback. No real UI process or XPC transport is involved.
+    func testReconnectAfterVerifiedOrAcknowledgedNeverReplays() throws {
+        for verified in [true, false] {
+            let f = try fixture()
+            let old = try f.open(a)
+            let id = UUID()
+            let bytes = try f.request(old, id: id)
+            let token = try f.prepare(bytes, session: old, peer: a)
+            try f.dispatch(token, peer: a)
+            try f.acknowledge(token)
+            if verified { XCTAssertNotNil(try f.confirm(token, matches: true)) }
+            f.disconnect(old)
+            expectDenied(.staleSession) { _ = try f.prepare(bytes, session: old, peer: a) }
+            expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+            XCTAssertEqual(f.target(for: a), verified ? 1 : 0)
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            assertSafety(f, dispatches: 1)
+            if verified {
+                XCTAssertEqual(f.diagnostics().phase, .verified)
+                let fresh = try f.open(a)
+                XCTAssertNotEqual(fresh.grant.sessionID, old.grant.sessionID)
+                XCTAssertThrowsError(try f.prepare(bytes, session: fresh, peer: a)) {
+                    XCTAssertEqual($0 as? OfflineSessionError, .wrongSession)
+                }
+                let next = try f.open(a)
+                XCTAssertThrowsError(try f.prepare(f.request(next, id: id), session: next, peer: a)) {
+                    XCTAssertEqual($0 as? OfflineWriterError, .replay)
+                }
+                XCTAssertEqual(f.target(for: a), 1)
+                XCTAssertEqual(f.diagnostics().admittedCount, 1)
+                assertSafety(f, dispatches: 1)
+                let valid = try f.prepare(f.request(next), session: next, peer: a)
+                try f.dispatch(valid, peer: a)
+                try f.acknowledge(valid)
+                XCTAssertNotNil(try f.confirm(valid, matches: true))
+                XCTAssertEqual(f.target(for: a), 2)
+                XCTAssertFalse(f.diagnostics().writerHeld)
+                assertSafety(f, dispatches: 2)
+            } else {
+                XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+                expectDenied(.reviewRequired) { _ = try f.open(a) }
+                XCTAssertNil(try f.confirm(token, matches: true))
+                XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+                XCTAssertTrue(f.diagnostics().writerHeld)
+                XCTAssertEqual(f.target(for: a), 0)
+                XCTAssertEqual(f.diagnostics().admittedCount, 1)
+                assertSafety(f, dispatches: 1)
+            }
+        }
+    }
+
     // BAT102-AC-008/030 partial: synthetic host binding, not journal migration.
     func testForeignHostAndChangedHostGenerationDenyMutation() throws {
         let host = BAT102Host(id: UUID(), generation: 1)
