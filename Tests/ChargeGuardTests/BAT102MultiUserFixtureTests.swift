@@ -1474,6 +1474,45 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         }
     }
 
+    // R22 / AC-028: an already opened session must not admit a request
+    // after an independent target changes away and back before prepare.
+    func testIndependentTargetOracleRejectsPrePrepareABA() throws {
+        let oracle = BAT102IndependentTargetOracle()
+        let f = try BAT102Fixture(
+            console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+            allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid],
+            targetOracle: oracle)
+        let session = try f.open(a)
+        try f.setPreference("zh-Hant", for: a.uid, session: session, peer: a)
+        let bytes = try f.request(session)
+        let baseline = oracle.sample
+        oracle.externalUpdate(value: 42)
+        oracle.externalUpdate(value: baseline.value)
+        expectDenied(.staleSession) {
+            _ = try f.prepare(bytes, session: session, peer: a)
+        }
+        expectDenied(.staleSession) {
+            _ = try f.prepare(bytes, session: session, peer: a)
+        }
+        expectDenied(.staleSession) {
+            _ = try f.preference(for: a.uid, session: session, peer: a)
+        }
+        expectDenied(.staleSession) {
+            try f.setPreference("en", for: a.uid, session: session, peer: a)
+        }
+        expectDenied(.reviewRequired) { _ = try f.open(a) }
+        switchToB(f)
+        expectDenied(.reviewRequired) { _ = try f.open(b) }
+        XCTAssertEqual(f.diagnostics().admittedCount, 0)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        XCTAssertNil(f.target(for: a))
+        XCTAssertNil(f.target(for: b))
+        XCTAssertEqual(f.targetRevision, 0)
+        XCTAssertEqual(oracle.sample.value, baseline.value)
+        XCTAssertEqual(oracle.sample.generation, baseline.generation + 2)
+        assertSafety(f, dispatches: 0)
+    }
+
     // R19 / AC-028: equal values cannot hide a changed generation before
     // admission or dispatch. This remains synthetic, not native readback.
     func testIndependentTargetOracleRejectsPreDispatchABA() throws {
