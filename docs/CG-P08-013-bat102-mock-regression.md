@@ -169,3 +169,16 @@ S28/P5/B2 remains unchanged. AC-028/034 retain S. AC-008/017/030/033/035 remain 
 
 ## Next after R23
 CG-P08-013-R24: verify R23 CI; inspect the existing verified-state external-conflict test and independent oracle tests for a distinct post-confirmation ABA cut. Add a regression only if absent, preserving historical verified revision while suppressing stale target publication and preventing new dispatch. If already covered, identify the next independent gap rather than repeat coverage. Keep architecture approval pending; do not claim BAT-102 completion.
+
+
+## R23/R24 — CI verified
+R23 documentation commit `f5c5a48b7d6dcc3ee168878b66647b8d3044e5d0`; CI #136 / Run ID 47815876014 / Attempt 1 / main push success.
+R24 commit `6ad1268b0128569bfed4564f3408125ffd2e9219`; CI #137 / Run ID 47818009815 / Attempt 1 / Job ID 146625020143 / main push success. Actual build-test log: 62/62 steps success, 607 XCTest methods, 41 BAT-102 methods, zero failures. testIndependentTargetOracleRejectsPostVerificationABA explicitly passed.
+
+## R25 evidence review
+R24 adds a sixth identified synthetic ABA cut after confirmation. Prior five cuts remain as documented in R23. R24 proves via passing assertions that verified historical phase and revision 1 remain unchanged, both users' current target is unknown, an existing fresh session is revoked, stale token and new admission are denied, writer is not held, and admitted/dispatch counts remain one. The independent synthetic oracle value returns to its baseline while generation advances twice. The fixture conflict gate blocks new admission; historical phase remains verified, not reviewRequired. Do not confuse historical verification with current target trust.
+
+Six identified cuts have executed regression evidence, not exhaustive concurrency, native readback, persistent freshness or actual cross-UID authorization. S28/P5/B2 remains unchanged. AC-028/034 retain S; AC-008/017/030/033/035 remain P; AC-023/032 remain B. The independent restore executor spy and production OS evidence remain missing. Valid old checkpoint reopen remains a known limitation. R25 is documentation only, no trust model approved, no production permission/source/workflow changes.
+
+## Next after R25
+CG-P08-013-R26: verify R25 CI; inspect existing offline coordinator recovery/restore tests and execution boundaries to determine whether an independent test-only restore/dispatch spy can be added without changing production architecture. If not, document the concrete boundary and prioritize a read-only platform feasibility review of remaining OS evidence. Avoid repeating equivalent ABA cuts. Architecture approval remains pending; do not enable hardware mutation or claim BAT-102 completion.
