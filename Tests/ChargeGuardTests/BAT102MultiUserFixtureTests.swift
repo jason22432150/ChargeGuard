@@ -705,6 +705,47 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
         assertSafety(f, dispatches: 1)
     }
 
+    // R12: a foreign UID logout sharing the active audit number must not
+    // revoke the console writer. Synthetic event only, not an OS background login.
+    func testForeignUIDLogoutPreservesConsoleWriterAndPreferences() throws {
+        let background = BAT102Peer(uid: b.uid, pid: b.pid, auditSession: a.auditSession)
+        let f = try BAT102Fixture(console: BAT102Console(uid: a.uid, generation: 1, fresh: true),
+                                  allowlistedPeers: [a, background], authorizedUIDs: [a.uid, b.uid])
+        let s = try f.open(a)
+        try f.setPreference("zh-Hant", for: a.uid, session: s, peer: a)
+        let first = try f.prepare(f.request(s), session: s, peer: a)
+        try f.dispatch(first, peer: a)
+        try f.acknowledge(first)
+        XCTAssertNotNil(try f.confirm(first, matches: true))
+        let token = try f.prepare(f.request(s, sequence: 2), session: s, peer: a)
+        for event in [background, BAT102Peer(uid: a.uid, pid: a.pid, auditSession: 99)] {
+            f.logout(event)
+            XCTAssertEqual(try f.preference(for: a.uid, session: s, peer: a), "zh-Hant")
+            XCTAssertEqual(f.target(for: a), 1)
+            XCTAssertEqual(f.target(for: background), 1)
+            XCTAssertEqual(f.diagnostics().phase, .prepared)
+            XCTAssertTrue(f.diagnostics().writerHeld)
+            XCTAssertEqual(f.diagnostics().admittedCount, 2)
+            assertSafety(f, dispatches: 1)
+        }
+        expectDenied(.denied) { _ = try f.open(background) }
+        try f.dispatch(token, peer: a)
+        f.logout(background)
+        XCTAssertEqual(f.diagnostics().phase, .dispatched)
+        XCTAssertTrue(f.diagnostics().writerHeld)
+        XCTAssertEqual(f.target(for: a), 1)
+        assertSafety(f, dispatches: 2)
+        try f.acknowledge(token)
+        f.logout(background)
+        XCTAssertEqual(f.diagnostics().phase, .acknowledged)
+        XCTAssertEqual(try f.preference(for: a.uid, session: s, peer: a), "zh-Hant")
+        XCTAssertEqual(f.target(for: a), 1)
+        XCTAssertNotNil(try f.confirm(token, matches: true))
+        XCTAssertEqual(f.target(for: a), 2)
+        XCTAssertFalse(f.diagnostics().writerHeld)
+        assertSafety(f, dispatches: 2)
+    }
+
     // BAT102-AC-026 partial: verified target survives disconnect/logout/sleep.
     // Durable restart and persistence of revision are separate acceptance work.
     func testVerifiedTargetUnchangedAcrossLogoutAndSleepWake() throws {
