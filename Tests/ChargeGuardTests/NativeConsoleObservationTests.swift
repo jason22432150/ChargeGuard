@@ -58,7 +58,7 @@ final class NativeConsoleObservationTests: XCTestCase {
         }
         let source = try XCTUnwrap(SCDynamicStoreCreateRunLoopSource(nil, store, 0))
         let loop = CFRunLoopGetCurrent()
-        let mode = "ChargeGuard.ConsoleCallbackTests" as CFString
+        let mode = CFRunLoopMode(rawValue: "ChargeGuard.ConsoleCallbackTests" as CFString)
         defer {
             CFRunLoopRemoveSource(loop, source, mode)
             CFRunLoopSourceInvalidate(source)
