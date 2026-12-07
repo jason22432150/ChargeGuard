@@ -158,7 +158,7 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 | CG-P05 | 熱保護、睡眠喚醒、通知、MagSafe | 軟體基礎 P05-001～010 CI #49 通過；實體控制未驗收 |
 | CG-P06 | 選單列、設定、在地化 | 軟體基礎 P06-001～010 CI #60 通過；實機 GUI 待驗收 |
 | CG-P07 | 整合測試、封裝、卸載、發行 | 軟體回歸與開發版整合證據 CI #82 通過；GUI 人工與實機驗收仍待完成 |
-| CG-P08 | 原生控制研究與安全閘門 | P08-001～009 fixture/唯讀 regression 通過；P08-010 production session 設計 CI #94/#95/#97 通過；P08-011 離線候選原型 R01～R07 CI #98～#104 通過、R08 CI #105 通過；P08-012-R01 CI #106 通過；P08-012-R02 CI #107 通過；P08-012-R03 CI #108 通過；P08-013-R01 CI #114 通過（9 BAT-102 tests）；P08-013-R02 CI #115 通過（14 BAT-102 tests）；P08-013-R03 CI #116 通過（19 BAT-102 tests）；P08-013-R04 durable recovery / conflict / journal fault fixture regression 等待 CI；Production XPC、正式 Helper、簽署/安裝與實機控制仍 denied |
+| CG-P08 | 原生控制研究與安全閘門 | P08-001～009 fixture/唯讀 regression 通過；P08-010 production session 設計 CI #94/#95/#97 通過；P08-011 離線候選原型 R01～R07 CI #98～#104 通過、R08 CI #105 通過；P08-012-R01 CI #106 通過；P08-012-R02 CI #107 通過；P08-012-R03 CI #108 通過；P08-013-R01 CI #114 通過（9 BAT-102 tests）；P08-013-R02 CI #115 通過（14 BAT-102 tests）；P08-013-R03 CI #116 通過（19 BAT-102 tests）；P08-013-R04 CI #117 通過（23 BAT-102 tests）；P08-013-R05 逐項安全審查完成，文件 CI 待驗，BAT-102 未結案；Production XPC、正式 Helper、簽署/安裝與實機控制仍 denied |
 
 ## 研究來源與限制
 
@@ -301,4 +301,6 @@ macOS 原生電池健康監測、充放電管理及熱保護工具。
 - [CG-P08-012-R02 Service Model / Privilege Decision Matrix](docs/CG-P08-012-R02-service-model-privilege-decision-matrix.md)：比較無 Helper、LaunchAgent、LaunchDaemon 與 XPC Service；定義 BAT-102 多使用者限制、全機單一寫入者及條件式部署建議；純研究文件，未建立或註冊服務。
 - [CG-P08-012-R03 BAT-102 Multi-user Ownership & Session State Specification](docs/CG-P08-012-R03-bat102-multi-user-session-contract.md)：定義 machine-wide target、session binding、FUS/logout/sleep-wake/restart、single-writer 與 35 個 mock-only acceptance cases；純規格文件，尚未實作 production transport 或實體控制。
 
-- [CG-P08-013 BAT-102 Mock Regression](docs/CG-P08-013-bat102-mock-regression.md)：R01/R02 模擬測試對應 35 項驗收案例、CI 證據及未完成範圍。
+- [CG-P08-013 BAT-102 Mock Regression](docs/CG-P08-013-bat102-mock-regression.md)：R01～R04 模擬測試與 CI 證據；R05 逐項安全審查及剩餘缺口。
+
+- [CG-P08-013-R05 Integration Safety Review](docs/CG-P08-013-R05-integration-review.md)：35 項案例逐項對照、global assertions、Journal freshness 阻礙與下一步。

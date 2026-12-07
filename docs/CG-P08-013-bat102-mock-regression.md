@@ -9,7 +9,7 @@ CG-P08-013-R01 commit `5bb16a7722ce8af9fff97e113d7c3b1bfc2efd57`；CI #114 / Run
 新增 5 XCTest methods（合計 14），涵蓋 sleep 前後、wake fresh console、精確 synthetic audit logout、verified revision 保持、disconnect/reconnect。使用既有 offline coordinator；只修改 test target，不變更 production API、權限或 CI。Full swift test 自動發現測試。R02 commit `3ef96e5656e95c63eba6cd3b9ec59d8d9960d803`；CI #115 / Run ID 47678212121 / Job ID 146172861706 / success；實際 log：62 steps success、580 XCTest methods、0 failures，14 BAT-102 methods 全數成功。Run Attempt 未提供。
 
 ## Acceptance tracking
-本表為 mock scenario coverage，不是 production acceptance；R01/R02/R03 已有對應成功 CI，R04 待驗證。即使測試通過，仍需逐項核對原規格的全域 assertions。
+本表為 mock scenario coverage，不是 production acceptance；R01～R04 已有對應成功 CI；R05 逐項審查見下方。即使測試通過，仍需逐項核對原規格的全域 assertions。
 
 | Cases | Coverage | Evidence |
 |---|---|---|
@@ -17,16 +17,16 @@ CG-P08-013-R01 commit `5bb16a7722ce8af9fff97e113d7c3b1bfc2efd57`；CI #114 / Run
 | 008 | 部分：UID/PID/audit/console，R03 補 host/service/version binding；仍非 OS identity，CI #116 通過 | CI #114/#116 |
 | 019–021 | R02 sleep/wake scenario | CI #115 |
 | 017 | 部分：精確 audit logout，非真實 FUS background session | CI #115 |
-| 026 | 部分：logout/sleep，R04 新增 terminal history across reopen，current target 仍 unknown | CI #115 / pending R04 CI |
-| 035 | 部分：disconnect/reconnect，R04 新增 fresh owner recovery lookup，未做真實 UI process restart | CI #115 / pending R04 CI |
+| 026 | 部分：logout/sleep，R04 新增 terminal history across reopen，current target 仍 unknown | CI #115 / CI #117 |
+| 035 | 部分：disconnect/reconnect，R04 新增 fresh owner recovery lookup，未做真實 UI process restart | CI #115 / CI #117 |
 | 013, 033 | 部分：R03 concurrent callers / serialized test gate，非真正 OS 跨 UID | CI #116 |
-| 022 | 部分：R03 synthetic service generation，R04 新增 fresh owner / durable reopen，待驗 | CI #116 / pending R04 CI |
+| 022 | 部分：R03 synthetic service generation，R04 新增 fresh owner / durable reopen | CI #116 / CI #117 |
 | 030 | 部分：R03 synthetic host mismatch，未驗證 journal migration | CI #116 |
 | 031 | R03 protocol/service version rejection | CI #116 |
-| 023 | 部分：prepared reopen 保守 review，不具 freshness 證據，未開放 abort | pending R04 CI |
-| 024–025 | R04 durable reopen 後新使用者拒絕、read-only recovery、無重播 | pending R04 CI |
-| 028 | R04 synthetic external conflict latch，非 native observation | pending R04 CI |
-| 032 | 部分：live missing/corrupt/older bytes fault、missing/corrupt reopen denied；valid rollback reopen 仍不可偵測 | pending R04 CI |
+| 023 | 部分：prepared reopen 保守 review，不具 freshness 證據，未開放 abort | CI #117 |
+| 024–025 | R04 durable reopen 後新使用者拒絕、read-only recovery、無重播 | CI #117 |
+| 028 | R04 synthetic external conflict latch，非 native observation | CI #117 |
+| 032 | 部分：live missing/corrupt/older bytes fault、missing/corrupt reopen denied；valid rollback reopen 仍不可偵測 | CI #117 |
 
 注意 R01 busy case 是同 synthetic peer 的兩條 connection，不能稱為兩個獨立 process。UI preference 與 target revision 為測試層 in-memory model，不是正式跨 UID privacy 或 durable target proof。睡眠與喚醒由 fixture driver 注入，不呼叫 OS。既有 P08-011 對 durable reopen/race 的證據可供後續重用，但不自動算為 BAT-102 完成。特別是現有 coordinator reopen 遇到 prepared 記錄一律 reviewRequired，與 BAT102-AC-023 可證明未 dispatch 時 abort 的條件存在缺口；不可在未證明 durable evidence 前放寬該行為。
 
@@ -34,8 +34,11 @@ CG-P08-013-R01 commit `5bb16a7722ce8af9fff97e113d7c3b1bfc2efd57`；CI #114 / Run
 新增 5 XCTest methods，合計 19。Host identity/generation mismatch 採 fail-closed latch，不採用外來 Host。Service restart 為 synthetic generation event，不是 durable restart；版本只接受 v2。競態使用 concurrentPerform + test-only NSLock 序列化兩個 event caller，依事件順序檢查 abort/admission 或 review，並不代表 production race/跨 UID 安全。未變更 production source 或 workflow。R03 commit `eb8404ab0c0835be9b23e35ad31f6f884eb322c7`；CI #116 / Run ID 47680488487 / Job ID 146180152877 / success；實際 log：62 steps success、585 XCTest methods、0 failures，19 BAT-102 methods 全數成功。Run Attempt 未提供。
 
 ## R04 scope
-新增 4 XCTest methods（合計 23），重用真實 OfflineTransactionStore（current UID temporary fixture）與 fresh coordinator object；測試 prepared/dispatched/acknowledged reopen、terminal history、外部 target conflict、journal missing/corrupt/older valid checkpoint。Recovery 以既有 owner object capability 查詢，不等於 OS user authentication。Reopen 不重建 token、不重播、不寫 checkpoint；當前 target 預設 unknown，history 不等於獨立 readback。Synthetic conflict 在 test harness latch，禁止 mutation、晚到證據不解除 gate，不建立 native observer。未改 production source 或 CI workflow。R04 CI 待驗。
+新增 4 XCTest methods（合計 23），重用真實 OfflineTransactionStore（current UID temporary fixture）與 fresh coordinator object；測試 prepared/dispatched/acknowledged reopen、terminal history、外部 target conflict、journal missing/corrupt/older valid checkpoint。Recovery 以既有 owner object capability 查詢，不等於 OS user authentication。Reopen 不重建 token、不重播、不寫 checkpoint；當前 target 預設 unknown，history 不等於獨立 readback。Synthetic conflict 在 test harness latch，禁止 mutation、晚到證據不解除 gate，不建立 native observer。未改 production source 或 CI workflow。R04 commit `7c34b987350018c58b31e501be7b940e46307dfd`；CI #117 / Run ID 47723708534 / Job ID 146317008072 / success；實際 log：62 steps success、589 XCTest methods、0 failures，23 BAT-102 methods 全數成功。Run Attempt 未提供。
 ### AC-023 / AC-032 limits
 Prepared checkpoint 本身不證明 freshness，故保留 reviewRequired，不能標成 AC-023 完成。Live owner 可辨識 bytes 變化；有效舊 checkpoint 在 owner teardown 後仍可能被接受，新增 regression 明確記錄此限制（不嘗試 mutation）。Checksum 不是 anti-rollback。此輪不導入 production store、witness 或 root。AC-032 freshness 子條件尚未完成。
+## R05 review
+[逐項 35 cases 與全域 assertions 整合安全審查](CG-P08-013-R05-integration-review.md)。依保守證據分類：S=22、P=11、B=2；不是功能完成率。P08-013 尚未結案，正式 XPC、Helper、root 與 hardware execution 維持 denied。R05 文件 commit CI 待驗。
+
 ## Next
-CG-P08-013-R05：核對 R04 CI；逐項審查 35 cases、global assertions、剩餘 journal freshness / host binding / 真實程序與跨 UID 限制，整理 mock acceptance 與 production blockers，不擅自開放 prepared abort。Production XPC、root service、hardware writes 保持 denied，正式角色/權限仍待專案擁有者核准。
+CG-P08-013-R06：核對 R05 CI，補 caller-scoped synthetic privacy、multi-handle revoke 與 replay/global assertions；freshness/anti-rollback 需獨立證據與決策，不擅自放寬安全閘門。
