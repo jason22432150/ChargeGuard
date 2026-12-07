@@ -57,6 +57,8 @@ private final class BAT102Fixture {
     private var serviceGeneration: UInt64 = 1
     private var serviceVersion: UInt16 = 2
     private var hostTrusted = true
+    private var externalConflict = false
+    private var targetKnown = true
     private var sessions: [UUID: Session] = [:]
     private var pending: (token: OfflineWriterToken, session: Session)?
     private var preferences: [UInt32: String] = [:]
@@ -65,12 +67,22 @@ private final class BAT102Fixture {
 
     init(console: BAT102Console, allowlistedPeers: Set<BAT102Peer>,
          authorizedUIDs: Set<UInt32> = [],
-         host: BAT102Host = BAT102Host(id: UUID(), generation: 1)) throws {
+         host: BAT102Host = BAT102Host(id: UUID(), generation: 1),
+         serviceGeneration: UInt64 = 1,
+         durableCoordinator: OfflineSingleWriterCoordinator? = nil) throws {
+        self.serviceGeneration = serviceGeneration
         self.host = host
         self.console = console
         self.allowlistedPeers = allowlistedPeers
         self.authorizedUIDs = authorizedUIDs
-        coordinator = try OfflineSingleWriterCoordinator(simulationAllowed: true)
+        if let durableCoordinator {
+            coordinator = durableCoordinator
+            // No independent current target observation on reopen. Journal history
+            // is not proof of the current native target or revision.
+            targetKnown = false
+        } else {
+            coordinator = try OfflineSingleWriterCoordinator(simulationAllowed: true)
+        }
     }
 
     func tick() { now += 1 }
@@ -149,6 +161,14 @@ private final class BAT102Fixture {
         revokeAll()
     }
 
+    // Synthetic independent observation conflicts with the fixture baseline.
+    // Do not adopt or overwrite it, retry, restore, or publish a cached target.
+    func observeExternalTargetConflict() {
+        externalConflict = true
+        targetKnown = false
+        revokeAll()
+    }
+
     private func allowed(_ peer: BAT102Peer) -> Bool {
         hostTrusted && !sleeping && console.fresh && console.uid == peer.uid &&
             allowlistedPeers.contains(peer) && authorizedUIDs.contains(peer.uid)
@@ -159,7 +179,7 @@ private final class BAT102Fixture {
         guard protocolVersion == 2, serviceVersion == 2 else {
             throw BAT102FixtureError.incompatibleVersion
         }
-        guard coordinator.diagnostics().phase != .reviewRequired else {
+        guard !externalConflict, coordinator.diagnostics().phase != .reviewRequired else {
             throw BAT102FixtureError.reviewRequired
         }
         let connection = try coordinator.register(scope: .simulation, now: now)
@@ -178,7 +198,7 @@ private final class BAT102Fixture {
     }
 
     private func validate(_ session: Session, peer: BAT102Peer) throws {
-        guard allowed(peer), session.fixturePeerIdentity == peer,
+        guard !externalConflict, allowed(peer), session.fixturePeerIdentity == peer,
               session.console == console, session.authorizationEpoch == epoch,
               session.powerGeneration == powerGeneration,
               session.host == host, session.serviceGeneration == serviceGeneration,
@@ -216,12 +236,13 @@ private final class BAT102Fixture {
         let reply = try coordinator.confirm(token, matches: matches, now: now)
         if reply != nil {
             targetRevision += 1
+            targetKnown = true
             pending = nil
         }
         return reply
     }
 
-    func target(for _: BAT102Peer) -> Int { targetRevision }
+    func target(for _: BAT102Peer) -> Int? { targetKnown ? targetRevision : nil }
     func preference(for peer: BAT102Peer) -> String? { preferences[peer.uid] }
     func setPreference(_ value: String, for peer: BAT102Peer) {
         preferences[peer.uid] = value
@@ -694,6 +715,207 @@ final class BAT102MultiUserFixtureTests: XCTestCase {
             XCTAssertTrue(state.writerHeld)
             XCTAssertEqual(f.targetRevision, 0)
             expectDenied(.staleSession) { try f.dispatch(token, peer: first) }
+        }
+    }
+    // R04: actual current-UID durable store, fresh coordinator instances.
+    // No OS service restart, real native state, or anti-rollback guarantee.
+    private func durableDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
+    private func durableOwner(_ dir: URL, owner: OfflineFixtureRecoveryOwner,
+                              mode: OfflineStoreMode) throws -> OfflineSingleWriterCoordinator {
+        try OfflineSingleWriterCoordinator(simulationAllowed: true, directory: dir,
+            expectedStoreID: owner.storeID, mode: mode, recoveryOwner: owner)
+    }
+
+    private func durableFixture(_ c: OfflineSingleWriterCoordinator, host: BAT102Host,
+                                peer: BAT102Peer, generation: UInt64) throws -> BAT102Fixture {
+        try BAT102Fixture(console: BAT102Console(uid: peer.uid, generation: generation, fresh: true),
+                          allowlistedPeers: [a, b], authorizedUIDs: [a.uid, b.uid], host: host,
+                          serviceGeneration: generation, durableCoordinator: c)
+    }
+
+    private func history(_ c: OfflineSingleWriterCoordinator,
+                         owner: OfflineFixtureRecoveryOwner, id: UUID,
+                         now: TimeInterval = 0) throws -> OfflineIPCResult {
+        let h = try c.registerRecovery(owner: owner, now: now)
+        defer { c.close(h) }
+        let grant = try c.openRecovery(h, now: now)
+        let request = try OfflineIPCRequest(requestID: UUID(), sessionID: grant.sessionID,
+            nonce: grant.nonce, sequence: 1, command: .recoveryLookup(id))
+        let reply = try c.recoveryQuery(OfflineIPCCodec.encodeRequest(request), on: h, now: now)
+        XCTAssertFalse(reply.executionAuthorized)
+        return reply.result
+    }
+
+    // BAT102-AC-022/023/024/025: new fixture owner after durable cut.
+    // AC-023 remains partial: prepared checkpoint lacks independent freshness
+    // evidence, so preserve reviewRequired rather than authorize abort on reopen.
+    func testDurableUnfinishedCutsBlockHandoverAndNeverReplay() throws {
+        for cut in [OfflineWriterPhase.prepared, .dispatched, .acknowledged] {
+            let dir = try durableDirectory(), owner = OfflineFixtureRecoveryOwner(storeID: UUID())
+            let host = BAT102Host(id: UUID(), generation: 1), id = UUID()
+            let old: BAT102Fixture.Session
+            let oldToken: OfflineWriterToken
+            let oldBytes: Data
+            do {
+                let c = try durableOwner(dir, owner: owner, mode: .provisionNew)
+                let f = try durableFixture(c, host: host, peer: a, generation: 1)
+                old = try f.open(a)
+                oldBytes = try f.request(old, id: id)
+                oldToken = try f.prepare(oldBytes, session: old, peer: a)
+                if cut != .prepared { try f.dispatch(oldToken, peer: a) }
+                if cut == .acknowledged { try f.acknowledge(oldToken) }
+                XCTAssertEqual(f.diagnostics().phase, cut)
+                assertSafety(f, dispatches: cut == .prepared ? 0 : 1)
+            }
+            let file = dir.appendingPathComponent(OfflineTransactionStore.filename)
+            let before = try Data(contentsOf: file)
+            let c = try durableOwner(dir, owner: owner, mode: .reopenExisting)
+            let f = try durableFixture(c, host: host, peer: b, generation: 2)
+            XCTAssertEqual(f.diagnostics().phase, .reviewRequired)
+            XCTAssertTrue(f.diagnostics().writerHeld)
+            expectDenied(.staleSession) { _ = try f.prepare(oldBytes, session: old, peer: a) }
+            expectDenied(.staleSession) { try f.dispatch(oldToken, peer: a) }
+            expectDenied(.reviewRequired) { _ = try f.open(b) }
+            // Fresh raw fixture connection still cannot reuse the old session.
+            let h = try c.register(scope: .simulation, now: 0)
+            let g = try c.open(h, now: 0)
+            XCTAssertNotEqual(g.sessionID, old.grant.sessionID)
+            XCTAssertNotEqual(g.nonce, old.grant.nonce)
+            XCTAssertThrowsError(try c.prepare(oldBytes, on: h, now: 0)) {
+                XCTAssertEqual($0 as? OfflineSessionError, .wrongSession)
+            }
+            c.close(h)
+            XCTAssertEqual(try history(c, owner: owner, id: id), .reviewRequired)
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            XCTAssertFalse(f.diagnostics().storageFaultLatched)
+            XCTAssertNil(f.target(for: b))
+            XCTAssertEqual(try Data(contentsOf: file), before)
+            assertSafety(f, dispatches: 0)
+        }
+    }
+
+    // BAT102-AC-026/035: terminal history survives new owner, old mutation
+    // never replayed; no current target inferred from the historical record.
+    func testDurableTerminalHistoryIsReadOnlyAcrossUserHandover() throws {
+        for verified in [false, true] {
+            let dir = try durableDirectory(), owner = OfflineFixtureRecoveryOwner(storeID: UUID())
+            let host = BAT102Host(id: UUID(), generation: 1), id = UUID()
+            let old: BAT102Fixture.Session
+            do {
+                let c = try durableOwner(dir, owner: owner, mode: .provisionNew)
+                let f = try durableFixture(c, host: host, peer: a, generation: 1)
+                old = try f.open(a)
+                let token = try f.prepare(f.request(old, id: id), session: old, peer: a)
+                if verified {
+                    try f.dispatch(token, peer: a)
+                    try f.acknowledge(token)
+                    XCTAssertNotNil(try f.confirm(token, matches: true))
+                } else { f.logout(a) }
+                XCTAssertEqual(f.diagnostics().phase, verified ? .verified : .abortedBeforeDispatch)
+            }
+            let file = dir.appendingPathComponent(OfflineTransactionStore.filename)
+            let before = try Data(contentsOf: file)
+            let c = try durableOwner(dir, owner: owner, mode: .reopenExisting)
+            let f = try durableFixture(c, host: host, peer: b, generation: 2)
+            XCTAssertEqual(try history(c, owner: owner, id: id), .syntheticHistory)
+            XCTAssertEqual(f.diagnostics().phase, verified ? .verified : .abortedBeforeDispatch)
+            let fresh = try f.open(b)
+            XCTAssertNotEqual(fresh.grant.sessionID, old.grant.sessionID)
+            XCTAssertThrowsError(try f.prepare(f.request(fresh, id: id), session: fresh, peer: b)) {
+                XCTAssertEqual($0 as? OfflineWriterError, .replay)
+            }
+            XCTAssertEqual(f.diagnostics().admittedCount, 1)
+            XCTAssertFalse(f.diagnostics().writerHeld)
+            XCTAssertNil(f.target(for: b))
+            XCTAssertEqual(try Data(contentsOf: file), before)
+            assertSafety(f, dispatches: 0)
+        }
+    }
+
+    // BAT102-AC-028: conflicting external target is injected, not observed
+    // from hardware. Both pre/post handoff and verified history are covered.
+    func testExternalConflictNeverOverwritesOrPublishesCachedTarget() throws {
+        for cut in [OfflineWriterPhase.prepared, .dispatched, .verified] {
+            let f = try fixture()
+            let session = try f.open(a)
+            let token = try f.prepare(f.request(session), session: session, peer: a)
+            if cut != .prepared { try f.dispatch(token, peer: a) }
+            if cut == .verified {
+                try f.acknowledge(token)
+                XCTAssertNotNil(try f.confirm(token, matches: true))
+                XCTAssertEqual(f.target(for: a), 1)
+            }
+            f.observeExternalTargetConflict()
+            XCTAssertNil(f.target(for: a))
+            XCTAssertNil(f.target(for: b))
+            expectDenied(.staleSession) { try f.dispatch(token, peer: a) }
+            switchToB(f)
+            expectDenied(.reviewRequired) { _ = try f.open(b) }
+            if cut == .dispatched {
+                try f.acknowledge(token)
+                XCTAssertNil(try f.confirm(token, matches: true))
+            }
+            let expected: OfflineWriterPhase = cut == .prepared ? .abortedBeforeDispatch :
+                (cut == .verified ? .verified : .reviewRequired)
+            XCTAssertEqual(f.diagnostics().phase, expected)
+            XCTAssertEqual(f.targetRevision, cut == .verified ? 1 : 0)
+            XCTAssertNil(f.target(for: b))
+            assertSafety(f, dispatches: cut == .prepared ? 0 : 1)
+        }
+    }
+
+    // BAT102-AC-032: missing, corrupt or older valid bytes while owner is live.
+    // Valid rollback after owner teardown is NOT detected by this store.
+    func testJournalFaultBlocksHandoverWithoutRepairOrDispatch() throws {
+        for variant in 0..<3 {
+            let dir = try durableDirectory(), owner = OfflineFixtureRecoveryOwner(storeID: UUID())
+            let file = dir.appendingPathComponent(OfflineTransactionStore.filename)
+            let host = BAT102Host(id: UUID(), generation: 1)
+            do {
+                let c = try durableOwner(dir, owner: owner, mode: .provisionNew)
+                let initial = try Data(contentsOf: file)
+                let f = try durableFixture(c, host: host, peer: a, generation: 1)
+                let s = try f.open(a)
+                let id = UUID()
+                let token = try f.prepare(f.request(s, id: id), session: s, peer: a)
+                let changed: Data? = variant == 0 ? nil : (variant == 1 ? Data("{}".utf8) : initial)
+                if let changed {
+                    XCTAssertNotEqual(try Data(contentsOf: file), changed)
+                    try changed.write(to: file)
+                } else { try FileManager.default.removeItem(at: file) }
+                XCTAssertThrowsError(try f.dispatch(token, peer: a)) {
+                    XCTAssertEqual($0 as? OfflineWriterError, .storageFailure)
+                }
+                XCTAssertTrue(f.diagnostics().storageFaultLatched)
+                XCTAssertTrue(f.diagnostics().writerHeld)
+                switchToB(f)
+                expectDenied(.reviewRequired) { _ = try f.open(b) }
+                XCTAssertEqual(try history(c, owner: owner, id: id, now: 1), .unavailable)
+                if let changed { XCTAssertEqual(try Data(contentsOf: file), changed) }
+                else { XCTAssertFalse(FileManager.default.fileExists(atPath: file.path)) }
+                XCTAssertEqual(f.diagnostics().admittedCount, 1)
+                XCTAssertNil(f.target(for: b))
+                assertSafety(f, dispatches: 0)
+            }
+            if variant != 2 {
+                XCTAssertThrowsError(try durableOwner(dir, owner: owner, mode: .reopenExisting)) {
+                    XCTAssertEqual($0 as? OfflineWriterError, .storageFailure)
+                }
+            } else {
+                // Documented limitation: a valid older checkpoint can pass
+                // reopen; do not attempt mutation or label it trustworthy.
+                let c = try durableOwner(dir, owner: owner, mode: .reopenExisting)
+                XCTAssertEqual(c.diagnostics().admittedCount, 0)
+                XCTAssertEqual(c.diagnostics().mockDispatchCount, 0)
+                XCTAssertFalse(c.diagnostics().productionAvailable)
+            }
         }
     }
 }
