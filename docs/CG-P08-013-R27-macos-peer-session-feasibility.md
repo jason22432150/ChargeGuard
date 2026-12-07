@@ -60,3 +60,17 @@ Remaining evidence gap: CI exercises the actual API success path, but does not i
 ### Next after R33
 
 CG-P08-013-R34: verify R33 CI, then add deterministic test-only failure/cleanup coverage if a narrow seam can reuse the actual probe control flow without introducing production architecture or weakening native tests.
+
+## R34 — deterministic callback lifecycle fault injection
+
+R33 commit `7faa9c23b9f37f972373f499fd04f5ccb3e3764d`, CI #146 / Run ID `47875655758` / Attempt 1 / Job ID `146826490965`: 62/62 steps succeeded.
+
+The existing native callback test now shares a private, synchronous test-only lifecycle with an injected fixture. Native registration, source creation, validity checks, installation, bounded run, removal, invalidation and notification cleanup still use real public APIs. Cleanup checks now execute on early return as well as the normal path; failures accumulate in order, including cleanup errors after setup failures. The separate native snapshot/registration probe is unchanged.
+
+Three new XCTest methods cover positive execution order, four individual setup failures (registration, creation, invalid source, installation), and combined removal/invalidation/notification cleanup failures plus registration and cleanup failure together. Exact call traces check no run after failed setup and no skipped subsequent cleanup. Faults are synthetic, not actual SystemConfiguration failures. No production code, privilege, workflow, transport or hardware behavior changes. R34 CI is pending; do not claim the new tests passed until its own run and log are verified.
+
+S28/P5/B2 unchanged. Actual callback delivery, cross-UID behavior and persistent freshness remain unverified; BAT-102 not accepted.
+
+### Next after R34
+
+CG-P08-013-R35: verify R34 CI and named test results. Review the separate native snapshot registration path for a similarly narrow fault-injection seam, including stale/unknown evidence, without promoting console UID to authentication.
