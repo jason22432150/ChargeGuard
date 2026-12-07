@@ -25,6 +25,26 @@ final class NativeConsoleObservationTests: XCTestCase {
         XCTAssertEqual(classify(hasConsole: true, uid: 501), .uid(501))
     }
 
+    // R29: register only the public console notification key, with no
+    // callback or run loop. Registration is not evidence of event delivery.
+    func testConsoleNotificationRegistrationAndCleanup() throws {
+        let store = try XCTUnwrap(SCDynamicStoreCreate(nil,
+            "ChargeGuard.ConsoleObservationTests" as CFString, nil, nil))
+        let key = SCDynamicStoreKeyCreateConsoleUser(nil)
+        XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [key] as CFArray, nil))
+        defer {
+            XCTAssertTrue(SCDynamicStoreSetNotificationKeys(store, [] as CFArray, nil))
+        }
+        var uid = uid_t.max
+        let present = SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil
+        switch classify(hasConsole: present, uid: uid) {
+        case .unknown:
+            XCTAssertTrue(!present || uid == 0 || uid == uid_t.max)
+        case .uid(let observed):
+            XCTAssertTrue(present && observed != 0 && observed != uid_t.max)
+        }
+    }
+
     func testPublicConsoleObservationAPIIsReadOnly() {
         let before = ProcessInfo.processInfo.systemUptime
         var uid = uid_t.max
