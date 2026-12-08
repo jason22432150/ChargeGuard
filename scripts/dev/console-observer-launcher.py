@@ -9,6 +9,7 @@ import os
 import select
 import signal
 import sys
+import threading
 import time
 
 
@@ -42,7 +43,35 @@ def close_fd(fd):
             raise
 
 
+def inherited_close_actions(owned):
+    """Snapshot inheritable fds in this single-threaded offline launcher.
+
+    The caller creates all endpoints before this snapshot and does not
+    open further fds before spawn. Not a concurrent-process allowlist.
+    """
+    if threading.active_count() != 1:
+        raise RuntimeError("concurrent fixture launcher rejected")
+    actions = []
+    for name in os.listdir("/dev/fd"):
+        if not name.isascii() or not name.isdecimal():
+            continue
+        fd = int(name)
+        if fd <= 3 or fd in owned:
+            continue
+        try:
+            inheritable = os.get_inheritable(fd)
+        except OSError as exc:
+            if exc.errno == errno.EBADF:
+                # Directory enumeration may include its own now-closed fd.
+                continue
+            raise
+        if inheritable:
+            actions.append((os.POSIX_SPAWN_CLOSE, fd))
+    return actions
+
+
 def wait_nonblocking(pid):
+    # ChildProcessError means ownership is lost: propagate, never signal.
     child, status = os.waitpid(pid, os.WNOHANG)
     return status if child == pid else None
 
@@ -95,8 +124,9 @@ def supervise(executable, args, mapping, timeout=3.0, cap=4096):
             (os.POSIX_SPAWN_OPEN, 0, "/dev/null", os.O_RDONLY, 0),
             *[(os.POSIX_SPAWN_CLOSE, fd) for fd in (mr, out, ow)],
         ]
-        # No inherited user environment or shell. Other inheritable fds from
-        # the caller are not a proven allowlist; offline fixture only.
+        # Refuse a failed descriptor snapshot rather than spawning with
+        # unknown inheritance. Reserved fds 0..3 are replaced above.
+        actions.extend(inherited_close_actions(fds))
         pid = os.posix_spawn(executable, [executable, *args],
                              {"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
                              file_actions=actions,
@@ -114,11 +144,11 @@ def supervise(executable, args, mapping, timeout=3.0, cap=4096):
             if status is None:
                 status = wait_nonblocking(pid)
                 reaped = status is not None
-            if eof and reaped:
-                break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 reason = "timeout"
+                break
+            if eof and reaped:
                 break
             if eof:
                 time.sleep(min(0.01, remaining))
@@ -172,6 +202,35 @@ def self_test(probe):
     overflow = supervise(py, [script, "--fixture-output"], b"", cap=64)
     if overflow[0] != "outputLimit" or len(overflow[2]) > 64:
         return False
+    if not normal_exit(supervise(py, [script, "--fixture-exact"], b"", cap=64),
+                       0, b"x" * 64):
+        return False
+    # An intentionally inheritable high fd must not reach the child.
+    # No real file or account data is placed in this synthetic pipe.
+    sentinel_r, sentinel_w = high_pipe()
+    sentinel = None
+    try:
+        sentinel = fcntl.fcntl(sentinel_r, fcntl.F_DUPFD, 100)
+        os.set_inheritable(sentinel, True)
+        isolated = supervise(py, [script, "--fixture-fd", str(sentinel)], b"")
+        if not normal_exit(isolated, 0, b"fd isolated\n"):
+            return False
+        # Spawn actions must not close or alter the parent's sentinel.
+        if not os.get_inheritable(sentinel):
+            return False
+        os.fstat(sentinel)
+    finally:
+        if sentinel is not None:
+            close_fd(sentinel)
+        close_fd(sentinel_r)
+        close_fd(sentinel_w)
+    # The child announces that SIGTERM is ignored before stalling.
+    # Timeout is not successful evidence; require actual SIGKILL/reap.
+    stubborn = supervise(py, [script, "--fixture-ignore-term"], b"", timeout=2.0)
+    if (stubborn[0] != "timeout" or stubborn[2] != b"ready\n"
+            or not os.WIFSIGNALED(stubborn[1])
+            or os.WTERMSIG(stubborn[1]) != signal.SIGKILL):
+        return False
     return True
 
 
@@ -183,6 +242,22 @@ def main():
     if args == ["--fixture-output"]:
         os.write(1, b"x" * 4096)
         time.sleep(10)
+        return 1
+    if args == ["--fixture-exact"]:
+        os.write(1, b"x" * 64)
+        return 0
+    if args == ["--fixture-ignore-term"]:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.write(1, b"ready\n")
+        time.sleep(10)
+        return 1
+    if len(args) == 2 and args[0] == "--fixture-fd":
+        try:
+            os.fstat(int(args[1]))
+        except OSError as exc:
+            if exc.errno == errno.EBADF:
+                os.write(1, b"fd isolated\n")
+                return 0
         return 1
     if (len(args) != 2 or args[0] != "--self-test"
             or os.getuid() == 0 or os.getuid() != os.geteuid()):

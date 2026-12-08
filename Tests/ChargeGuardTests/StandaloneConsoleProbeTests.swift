@@ -70,6 +70,9 @@ final class StandaloneConsoleProbeTests: XCTestCase {
         XCTAssertFalse(legacy.1.contains("12345"))
         XCTAssertFalse(legacy.1.contains("12346"))
         let launcher = root.appendingPathComponent("scripts/dev/console-observer-launcher.py")
+        let launcherDigest = SHA256.hash(data: try Data(contentsOf: launcher))
+            .map { String(format: "%02x", $0) }.joined()
+        print("standalone-launcher source-sha256=\(launcherDigest)")
         let launchResult = try run(URL(fileURLWithPath: "/usr/bin/python3"),
             ["-I", "-B", launcher.path, "--self-test", binary.path])
         XCTAssertEqual(launchResult.0, 0, launchResult.1)
