@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 
 #if os(macOS)
+import CryptoKit
 // Compile the separate development-only executable, not a product target.
 // CI never executes --observe or changes any user/session state.
 final class StandaloneConsoleProbeTests: XCTestCase {
@@ -9,6 +10,7 @@ final class StandaloneConsoleProbeTests: XCTestCase {
         let process = Process()
         process.executableURL = executable
         process.arguments = args
+        process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -39,12 +41,27 @@ final class StandaloneConsoleProbeTests: XCTestCase {
              source.path, "-o", binary.path])
         XCTAssertEqual(compiled.0, 0, compiled.1)
         guard compiled.0 == 0 else { return }
+        // Record exact CI-built bytes, not a signature or a release approval.
+        let sourceDigest = SHA256.hash(data: try Data(contentsOf: source))
+            .map { String(format: "%02x", $0) }.joined()
+        let binaryDigest = SHA256.hash(data: try Data(contentsOf: binary))
+            .map { String(format: "%02x", $0) }.joined()
+        print("standalone-observer source-sha256=\(sourceDigest) binary-sha256=\(binaryDigest) target=\(target)")
         let result = try run(binary, ["--self-test"])
         XCTAssertEqual(result.0, 0, result.1)
         XCTAssertEqual(result.1.trimmingCharacters(in: .whitespacesAndNewlines), "self-test ok")
         let rejected = try run(binary, ["--invalid", "private-test-marker"])
         XCTAssertEqual(rejected.0, 2)
         XCTAssertFalse(rejected.1.contains("private-test-marker"))
+        // Valid syntax with explicitly non-TTY stdin must fail before any
+        // native subscription. These are synthetic identifiers, not accounts.
+        let nonTTY = try run(binary, ["--observe",
+            "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4", "GUI-01", "12345", "12346", "1"])
+        XCTAssertEqual(nonTTY.0, 2)
+        XCTAssertEqual(nonTTY.1.trimmingCharacters(in: .whitespacesAndNewlines),
+            "invalid arguments or non-foreground/unprivileged context required")
+        XCTAssertFalse(nonTTY.1.contains("12345"))
+        XCTAssertFalse(nonTTY.1.contains("12346"))
     }
 }
 #endif

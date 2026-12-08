@@ -61,6 +61,19 @@ private final class Trace {
 
     var hasSpace: Bool { rows.count < limit - 2 && !truncated }
 
+    // Observe the clock even when no trace row is emitted. Once invalid,
+    // never restore the generation in this instance.
+    func checkClock(_ now: Double) -> Bool {
+        let elapsed = now - start
+        guard start.isFinite, start >= 0, now.isFinite,
+              elapsed.isFinite, elapsed >= last else {
+            generation = nil
+            return false
+        }
+        last = elapsed
+        return true
+    }
+
     // The final two slots are reserved for stop and cleanup.
     @discardableResult
     func append(_ event: String, status: String = "ok", console: String? = nil,
@@ -70,10 +83,7 @@ private final class Trace {
             generation = nil
             return false
         }
-        let elapsed = now - start
-        let validTime = elapsed.isFinite && elapsed >= last
-        if !validTime { generation = nil }
-        if validTime { last = elapsed }
+        let validTime = checkClock(now)
         rows.append(Row(run: options.run, scenario: options.scenario, instance: instance,
                         sequence: rows.count + 1, elapsed: last, event: event,
                         console: validTime ? console : nil, generation: generation,
@@ -133,11 +143,14 @@ private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, 
     let deadline = trace.start + Double(options.seconds)
 
     func sample(_ store: SCDynamicStore) -> Bool {
-        guard trace.hasSpace, !cancellation.cancelled, monotonicUptime() < deadline else { return false }
+        let before = monotonicUptime()
+        guard trace.checkClock(before), trace.generation != nil,
+              trace.hasSpace, !cancellation.cancelled, before < deadline else { return false }
         var uid = uid_t.max
         let present = SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil
         let now = monotonicUptime()
-        guard now.isFinite, now < deadline, !cancellation.cancelled else { return false }
+        guard trace.checkClock(now), trace.generation != nil,
+              now < deadline, !cancellation.cancelled else { return false }
         let alias = options.alias(present: present, uid: uid)
         return trace.append("snapshot", status: alias == "unknown" ? "unknown" : "observed",
                             console: alias, now: now)
@@ -160,17 +173,30 @@ private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, 
         while true {
             if cancellation.cancelled { stop = "cancelled"; success = true; return }
             if !trace.hasSpace { trace.markLimit(); stop = "eventLimit"; return }
-            let remaining = deadline - monotonicUptime()
+            let now = monotonicUptime()
+            guard trace.checkClock(now) else { stop = "invalidClock"; return }
+            let remaining = deadline - now
             guard remaining.isFinite else { stop = "invalidClock"; return }
             if remaining <= 0 { stop = "durationReached"; success = true; return }
             let result = CFRunLoopRunInMode(mode, min(remaining, 0.1), true)
+            let afterWait = monotonicUptime()
+            guard trace.checkClock(afterWait) else { stop = "invalidClock"; return }
             if result == .finished || result == .stopped {
                 trace.invalidate()
                 trace.append("gap", status: "runLoopEnded", now: monotonicUptime())
                 stop = "runLoopEnded"
                 return
             }
+            // A hint already delivered at the boundary must not disappear
+            // behind a normal completion marker. Do not sample past the window.
+            if hints.pending && (cancellation.cancelled || afterWait >= deadline) {
+                trace.invalidate()
+                trace.append("gap", status: "hintAtStop", now: afterWait)
+                stop = "hintAtStop"
+                return
+            }
             if cancellation.cancelled { stop = "cancelled"; success = true; return }
+            if afterWait >= deadline { stop = "durationReached"; success = true; return }
             if hints.pending {
                 hints.pending = false
                 guard trace.hint(now: monotonicUptime()), sample(created) else {
@@ -233,6 +259,19 @@ private func selfTest() -> Bool {
     guard badClock.append("start", now: 10),
           !badClock.append("snapshot", console: "A", now: 9),
           badClock.rows.last?.console == nil, badClock.generation == nil else { return false }
+    let idleClock = Trace(o, start: 10)
+    guard idleClock.append("start", now: 10),
+          idleClock.checkClock(12),
+          !idleClock.checkClock(11), idleClock.generation == nil,
+          idleClock.checkClock(13), idleClock.generation == nil,
+          !idleClock.hint(now: 13) else { return false }
+    for start in [Double.nan, .infinity, -1] {
+        let invalid = Trace(o, start: start)
+        guard !invalid.checkClock(10), invalid.generation == nil else { return false }
+    }
+    let invalidSample = Trace(o, start: 10)
+    guard invalidSample.checkClock(11), !invalidSample.checkClock(.nan),
+          invalidSample.generation == nil else { return false }
     guard let data = try? JSONEncoder().encode(trace.rows),
           let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
           json.count == 1024,
