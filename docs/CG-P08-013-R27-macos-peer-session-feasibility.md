@@ -96,3 +96,13 @@ Three new test-only methods exercise age after sampling, invalid clock/budget, g
 ### Next after R36
 
 CG-P08-013-R37: verify R36 CI and named tests, then review transition-during-sampling and generation producer failure cases in a deterministic diagnostic-only fixture.
+
+## R37 — generation producer and sampling interval fixture
+
+R36 commit `dd04f9799080336828d11015d345ad752d695a10`, CI #149 / Run ID `47970376669` / Attempt 1 / Job ID `147154649884`: push on main, build-test succeeded. Actual runner logs identify the exact commit and confirm 620 XCTest methods, 41 BAT-102 fixture methods and all 13 NativeConsoleObservationTests, zero failures.
+
+Four new test-only methods model an in-memory optional generation counter and a capture bracket around the snapshot including its cleanup. A stable known snapshot may yield diagnostic evidence; a generation change (including two transitions with the same observed UID), unavailable generation before or after capture, unknown snapshot or invalid timestamp suppresses it. Counter overflow permanently invalidates this fixture instance rather than wrapping; transition after invalidation cannot restore it. No OS notification is synthesized, and generation changes are injected synchronously. The fixture does not prove real event delivery, concurrent atomicity, observer restart, durable freshness, peer authentication or a production generation source. No production, hardware, privilege or workflow changes. S28/P5/B2 unchanged. R37 CI pending.
+
+### Next after R37
+
+CG-P08-013-R38: verify R37 CI and named tests, then review observer restart and missed/coalesced transition limitations; distinguish deterministic fixture coverage from actual OS session evidence. Do not select a production trust root or enable mutation without approval.

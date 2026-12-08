@@ -225,6 +225,107 @@ final class NativeConsoleObservationTests: XCTestCase {
         XCTAssertEqual(currentDiagnostic(fresh, generation: 2, now: 11, maxAge: 1), .uid(501))
     }
 
+    // R37: deterministic, in-memory generation producer fixture only.
+    private struct FixtureGeneration {
+        private(set) var current: UInt64?
+
+        init(_ initial: UInt64 = 1) { current = initial }
+
+        mutating func invalidate() { current = nil }
+
+        mutating func transition() {
+            guard let value = current else { return }
+            let (next, overflow) = value.addingReportingOverflow(1)
+            current = overflow ? nil : next
+        }
+    }
+
+    // The snapshot closure includes its cleanup. A generation failure or
+    // transition anywhere in that interval suppresses the candidate.
+    private func captureDiagnostic(
+        generation: () -> UInt64?,
+        snapshot: () -> Observation,
+        sampledAt: TimeInterval
+    ) -> DiagnosticEvidence? {
+        guard let start = generation() else { return nil }
+        let observation = snapshot()
+        guard let end = generation(), start == end,
+              observation != .unknown,
+              sampledAt.isFinite, sampledAt >= 0 else { return nil }
+        return DiagnosticEvidence(observation: observation, generation: end,
+                                  sampledAt: sampledAt)
+    }
+
+    func testDiagnosticCaptureRejectsTransitionDuringSnapshot() throws {
+        var producer = FixtureGeneration()
+        let stable = try XCTUnwrap(captureDiagnostic(
+            generation: { producer.current },
+            snapshot: { simulateSnapshot().observation }, sampledAt: 11))
+        XCTAssertEqual(currentDiagnostic(stable, generation: 1, now: 11, maxAge: 1), .uid(501))
+        let raced = captureDiagnostic(generation: { producer.current }, snapshot: {
+            let result = simulateSnapshot().observation
+            producer.transition()
+            producer.transition() // A-B-A, even with the same observed UID.
+            return result
+        }, sampledAt: 11)
+        XCTAssertNil(raced)
+        XCTAssertEqual(producer.current, 3)
+        XCTAssertEqual(currentDiagnostic(stable, generation: 3, now: 11, maxAge: 1), .unknown)
+        let fresh = try XCTUnwrap(captureDiagnostic(
+            generation: { producer.current },
+            snapshot: { simulateSnapshot().observation }, sampledAt: 11))
+        XCTAssertEqual(currentDiagnostic(fresh, generation: 3, now: 11, maxAge: 1), .uid(501))
+    }
+
+    func testDiagnosticCaptureRejectsGenerationFailureBeforeOrAfterSampling() {
+        var producer = FixtureGeneration()
+        let failed = captureDiagnostic(generation: { producer.current }, snapshot: {
+            producer.invalidate()
+            return simulateSnapshot().observation
+        }, sampledAt: 11)
+        XCTAssertNil(failed)
+        producer.transition()
+        XCTAssertNil(producer.current)
+        var sampled = false
+        let unavailable = captureDiagnostic(generation: { producer.current }, snapshot: {
+            sampled = true
+            return .uid(501)
+        }, sampledAt: 11)
+        XCTAssertNil(unavailable)
+        XCTAssertFalse(sampled)
+    }
+
+    func testDiagnosticGenerationOverflowCannotReuseOldValues() throws {
+        var producer = FixtureGeneration(UInt64.max - 1)
+        producer.transition()
+        let old = try XCTUnwrap(captureDiagnostic(
+            generation: { producer.current },
+            snapshot: { simulateSnapshot().observation }, sampledAt: 11))
+        XCTAssertEqual(old.generation, UInt64.max)
+        let exhausted = captureDiagnostic(generation: { producer.current }, snapshot: {
+            producer.transition()
+            return simulateSnapshot().observation
+        }, sampledAt: 11)
+        XCTAssertNil(exhausted)
+        producer.transition()
+        XCTAssertNil(producer.current)
+        XCTAssertNil(captureDiagnostic(generation: { producer.current },
+            snapshot: { simulateSnapshot().observation }, sampledAt: 11))
+    }
+
+    func testDiagnosticCaptureRequiresKnownSnapshotAndValidTime() {
+        let producer = FixtureGeneration()
+        for observation in [simulateSnapshot(present: false).observation,
+                            simulateSnapshot(clearOK: false).observation] {
+            XCTAssertNil(captureDiagnostic(generation: { producer.current },
+                snapshot: { observation }, sampledAt: 11))
+        }
+        for time in [TimeInterval.nan, .infinity, -1] {
+            XCTAssertNil(captureDiagnostic(generation: { producer.current },
+                snapshot: { simulateSnapshot().observation }, sampledAt: time))
+        }
+    }
+
     // Test-only seam shared by the native probe and deterministic fault fixtures.
     private enum ProbeFailure: String, Hashable {
         case registration, creation, invalidSource, installation
