@@ -1,16 +1,21 @@
-"""Development-only OFFLINE launcher fixture; no live observer entry point.
+"""Development-only observer launcher; GUI-01 candidate requires owner approval.
 
-Use only the freshly compiled, reviewed probe supplied by XCTest. No real
-account input, shell execution, files containing UID mappings, or services.
+The default self-test remains offline. No shell, account enumeration,
+mapping files, production service or hardware operations.
 """
 import errno
 import fcntl
+import hashlib
 import json
 import math
 import os
+import re
 import select
 import signal
+import stat
 import sys
+import tempfile
+import termios
 import threading
 import time
 import uuid
@@ -99,14 +104,31 @@ def terminate_owned(pid):
     raise RuntimeError("fixture child not reaped")
 
 
-def supervise(executable, args, mapping, timeout=3.0, cap=4096):
-    """Bound capture and supervise one offline child.
+def foreground_tty():
+    return (sys.platform == "darwin" and os.getuid() != 0
+            and os.getuid() == os.geteuid()
+            and all(os.isatty(fd) for fd in (0, 1, 2))
+            and os.tcgetpgrp(0) == os.getpgrp())
 
-    This is not a production sandbox or a hard real-time deadline.
+
+def supervise(executable, args, mapping, timeout=3.0, cap=4096,
+              *, live=False, cancelled=lambda: False):
+    """Bound capture and supervise one owned direct child.
+
+    Offline bounds and /dev/null remain the default. Live is a fixed
+    GUI-01 scope, not a general executable interface or production sandbox.
     No captured bytes are printed by this function.
     """
-    if not (0 < timeout <= 5 and 0 < cap <= 4096 and len(mapping) <= 22):
+    if live:
+        if (not foreground_tty() or timeout != 45 or cap != MAX_TRACE_BYTES
+                or len(args) != 4 or args[0] != "--observe"
+                or args[2:] != ["GUI-01", "30"]
+                or not valid_mapping(mapping, os.getuid())):
+            raise ValueError("invalid live bounds")
+        canonical_uuid(args[1])
+    elif not (0 < timeout <= 5 and 0 < cap <= 4096 and len(mapping) <= 22):
         raise ValueError("invalid fixture bounds")
+    deadline = time.monotonic() + timeout
     fds = set()
     pid = None
     reaped = False
@@ -124,12 +146,18 @@ def supervise(executable, args, mapping, timeout=3.0, cap=4096):
             (os.POSIX_SPAWN_DUP2, mr, 3),
             (os.POSIX_SPAWN_DUP2, ow, 1),
             (os.POSIX_SPAWN_DUP2, ow, 2),
-            (os.POSIX_SPAWN_OPEN, 0, "/dev/null", os.O_RDONLY, 0),
             *[(os.POSIX_SPAWN_CLOSE, fd) for fd in (mr, out, ow)],
         ]
-        # Refuse a failed descriptor snapshot rather than spawning with
-        # unknown inheritance. Reserved fds 0..3 are replaced above.
-        actions.extend(inherited_close_actions(fds))
+        if not live:
+            actions.append((os.POSIX_SPAWN_OPEN, 0, "/dev/null", os.O_RDONLY, 0))
+        # Live preserves foreground stdin, rejects unexpected inheritable
+        # descriptors; offline exercises explicit close actions as before.
+        extra = inherited_close_actions(fds)
+        if live and extra:
+            raise RuntimeError("unexpected descriptor inheritance")
+        actions.extend(extra)
+        if cancelled() or time.monotonic() >= deadline:
+            raise RuntimeError("launch cancelled or expired")
         pid = os.posix_spawn(executable, [executable, *args],
                              {"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
                              file_actions=actions,
@@ -138,7 +166,6 @@ def supervise(executable, args, mapping, timeout=3.0, cap=4096):
             close_fd(fd)
             fds.remove(fd)
         os.set_blocking(out, False)
-        deadline = time.monotonic() + timeout
         data = bytearray()
         status = None
         eof = False
@@ -148,6 +175,9 @@ def supervise(executable, args, mapping, timeout=3.0, cap=4096):
                 status = wait_nonblocking(pid)
                 reaped = status is not None
             remaining = deadline - time.monotonic()
+            if cancelled():
+                reason = "cancelled"
+                break
             if remaining <= 0:
                 reason = "timeout"
                 break
@@ -358,8 +388,228 @@ def trace_self_test(probe):
     return True
 
 
+# GUI-01 preparation: only a fixed sibling executable in a private,
+# owner-controlled directory. Hashes are reviewed local build values,
+# not signatures; this cannot defend against a malicious same-UID actor.
+def valid_mapping(mapping, owner):
+    if type(mapping) is not bytes or len(mapping) > 22:
+        return False
+    if re.fullmatch(rb"[1-9][0-9]{0,9} [1-9][0-9]{0,9}\n", mapping) is None:
+        return False
+    a, b = map(int, mapping.split())
+    return a == owner and 0 < a < 4294967294 and 0 < b < 4294967294 and a != b
+
+
+def private_directory(path):
+    info = os.lstat(path)
+    return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o700
+            and os.path.realpath(path) == path)
+
+
+def reviewed_file(path, expected, executable=False):
+    if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        return False
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        before = os.fstat(fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid()
+                or before.st_nlink != 1 or before.st_mode & 0o7022
+                or not 0 < before.st_size <= 32 * 1024 * 1024
+                or (executable and not before.st_mode & stat.S_IXUSR)):
+            return False
+        digest = hashlib.sha256()
+        remaining = before.st_size
+        while remaining:
+            part = os.read(fd, min(65536, remaining))
+            if not part:
+                return False
+            digest.update(part)
+            remaining -= len(part)
+        if os.read(fd, 1):
+            return False
+        after = os.fstat(fd)
+        path_info = os.lstat(path)
+        def identity(item):
+            return (item.st_dev, item.st_ino, item.st_mode, item.st_uid,
+                    item.st_nlink, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+        return (identity(before) == identity(after) == identity(path_info)
+                and digest.hexdigest() == expected)
+    finally:
+        os.close(fd)
+
+
+def private_mapping(cancelled):
+    """Bound noncanonical no-echo input. Never fall back to echoed input."""
+    if not foreground_tty():
+        return None
+    original = termios.tcgetattr(0)
+    hidden = termios.tcgetattr(0)
+    hidden[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON)
+    hidden[6][termios.VMIN] = 0
+    hidden[6][termios.VTIME] = 0
+    data = bytearray()
+    try:
+        termios.tcsetattr(0, termios.TCSAFLUSH, hidden)
+        print("Enter A UID, one space, B UID, then Return (hidden, 30s).",
+              file=sys.stderr, flush=True)
+        deadline = time.monotonic() + 30
+        while not cancelled():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not foreground_tty():
+                return None
+            if not select.select([0], [], [], min(remaining, 0.1))[0]:
+                continue
+            part = os.read(0, 1)
+            if not part or len(data) >= 22:
+                return None
+            data.extend(part)
+            if part == b"\n":
+                result = bytes(data)
+                return result if valid_mapping(result, os.getuid()) and not cancelled() else None
+            if part not in b"0123456789 ":
+                return None
+        return None
+    finally:
+        termios.tcsetattr(0, termios.TCSAFLUSH, original)
+        data[:] = b"\0" * len(data)
+        print("", file=sys.stderr, flush=True)
+
+
+def save_candidate(directory, run, data):
+    """Opt-in validated redacted data only; no overwrite or auto-upload."""
+    if not private_directory(directory):
+        raise RuntimeError("private directory required")
+    name = "gui01-" + str(canonical_uuid(run)) + ".jsonl"
+    path = os.path.join(directory, name)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+    except BaseException:
+        # Private trusted directory; partial evidence is never success.
+        os.unlink(path)
+        raise
+    return name
+
+
+def live_gui01(args):
+    # The flag records the operator's explicit attestation, NOT a security
+    # credential. Do not invoke until the owner approves environment/actions.
+    if (len(args) not in (4, 5) or args[0] != "--gui01-approved"
+            or (len(args) == 5 and args[4] != "--save-redacted")
+            or not foreground_tty() or threading.active_count() != 1):
+        print("GUI-01 preflight rejected", file=sys.stderr)
+        return 2
+    directory = os.path.dirname(os.path.abspath(__file__))
+    probe = os.path.join(directory, "console-observer")
+    source = os.path.join(directory, "console-observer.swift")
+    launcher = os.path.join(directory, "console-observer-launcher.py")
+    def reviewed():
+        return (private_directory(directory) and reviewed_file(source, args[1])
+                and reviewed_file(launcher, args[2])
+                and reviewed_file(probe, args[3], executable=True))
+    stopped = False
+    def request_stop(_sig, _frame):
+        nonlocal stopped
+        stopped = True
+    handlers = {}
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP,
+                    signal.SIGQUIT, signal.SIGTSTP):
+            handlers[sig] = signal.signal(sig, request_stop)
+        if not reviewed() or stopped:
+            print("GUI-01 provenance rejected", file=sys.stderr)
+            return 2
+        mapping = private_mapping(lambda: stopped)
+        if mapping is None or stopped or not reviewed():
+            print("GUI-01 input or provenance rejected", file=sys.stderr)
+            return 2
+        run = str(uuid.uuid4())
+        print("GUI-01 run " + run + ": keep A active; independent 60s deadline.",
+              file=sys.stderr, flush=True)
+        result = supervise(probe, ["--observe", run, "GUI-01", "30"],
+                           mapping, timeout=45, cap=MAX_TRACE_BYTES,
+                           live=True, cancelled=lambda: stopped)
+        if stopped or not trace_candidate(result, run, "GUI-01", 30):
+            print("GUI-01 inconclusive: no complete candidate", file=sys.stderr)
+            return 1
+        # Do not display raw rows, including on rejection.
+        rows = [json.loads(line) for line in result[2].splitlines()]
+        aliases = [row["console"] for row in rows if row["event"] == "snapshot"]
+        stable = bool(aliases) and all(alias == "A" for alias in aliases)
+        if len(args) == 5:
+            name = save_candidate(directory, run, result[2])
+            print("Redacted candidate saved: " + name, flush=True)
+        print("GUI-01 candidate: stable A; independent review required" if stable
+              else "GUI-01 inconclusive: aliases not consistently A", flush=True)
+        return 0 if stable and not stopped else 1
+    except Exception:
+        print("GUI-01 rejected or incomplete; check local cleanup", file=sys.stderr)
+        return 1
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def live_preflight_self_test():
+    # Only synthetic file contents and UIDs; no actual terminal input,
+    # account lookup, native observation, or invocation of live mode.
+    if not valid_mapping(b"12345 12346\n", 12345):
+        return False
+    for bad in (b"", b"12346 12345\n", b"12345 12345\n",
+                b"012345 12346\n", b"12345 4294967294\n",
+                b"12345 12346\nx", b"12345\t12346\n"):
+        if valid_mapping(bad, 12345):
+            return False
+    with tempfile.TemporaryDirectory() as raw:
+        directory = os.path.realpath(raw)
+        path = os.path.join(directory, "fixture")
+        with open(path, "wb") as file:
+            file.write(b"synthetic")
+        os.chmod(path, 0o600)
+        digest = hashlib.sha256(b"synthetic").hexdigest()
+        if not private_directory(directory) or not reviewed_file(path, digest):
+            return False
+        if reviewed_file(path, "0" * 64) or reviewed_file(path, digest, executable=True):
+            return False
+        os.chmod(path, 0o700)
+        if not reviewed_file(path, digest, executable=True):
+            return False
+        os.chmod(path, 0o722)
+        if reviewed_file(path, digest):
+            return False
+        os.chmod(path, 0o600)
+        link = os.path.join(directory, "link")
+        os.symlink(path, link)
+        try:
+            if reviewed_file(link, digest):
+                return False
+        except OSError:
+            pass
+        os.chmod(directory, 0o755)
+        if private_directory(directory):
+            return False
+        os.chmod(directory, 0o700)
+        # Synthetic evidence file only; exercise no-overwrite and permissions.
+        run = "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4"
+        name = save_candidate(directory, run, b"synthetic fixture\n")
+        saved = os.path.join(directory, name)
+        if stat.S_IMODE(os.stat(saved).st_mode) != 0o600:
+            return False
+        try:
+            save_candidate(directory, run, b"not permitted")
+            return False
+        except FileExistsError:
+            pass
+        with open(saved, "rb") as file:
+            if file.read() != b"synthetic fixture\n":
+                return False
+    return True
+
+
 def self_test(probe):
-    if not trace_self_test(probe):
+    if not live_preflight_self_test() or not trace_self_test(probe):
         return False
     if not normal_exit(supervise(probe, ["--mapping-self-test"], b"12345 12346\n"),
                        0, b"mapping fixture ok\n"):
@@ -433,6 +683,8 @@ def main():
                 os.write(1, b"fd isolated\n")
                 return 0
         return 1
+    if args and args[0] == "--gui01-approved":
+        return live_gui01(args)
     if (len(args) != 2 or args[0] != "--self-test"
             or os.getuid() == 0 or os.getuid() != os.geteuid()):
         print("offline launcher fixture rejected", file=sys.stderr)

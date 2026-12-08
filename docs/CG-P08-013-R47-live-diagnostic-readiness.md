@@ -40,3 +40,9 @@ Acceptance for R48 preparation: offline CI verifies existing tests plus any new 
 R47 changes documentation only: no live launcher, command execution on owner machine, actual GUI test, source/Package/workflow/permissions change. All GUI-01–10 NOT_RUN. BAT-102 S28/P5/B2 unchanged; AC-008/017/030/033/035 partial and AC-023/032 blocked. Production gates remain denied.
 
 R48: verify R47 exact CI, prepare the narrow live launcher and owner-reviewed build/operation instructions within the above boundaries; if CI fails, repair R47 first. Owner decision on test environment is required before any live use, not before safe offline preparation. If deferred, keep the native path denied and discuss alternative project work rather than claiming OS acceptance.
+
+## R48 — gated GUI-01 launcher candidate
+
+Owner agreed A (prepare isolated macOS VM read-only validation, confirm environment/accounts before execution). R47 `22fde76de64086fa64c57dc8582ed610548c7d06` CI #160 / Run ID `48050416031` / Attempt 1 / Job ID `147422412495`: exact main push, all 62 steps, 628 XCTest, 41 BAT-102 fixture methods and named standalone test passed, zero failures. [R48 candidate and limits](CG-P08-013-R48-gui01-launcher-candidate.md) records explicit local hash checks, fixed private sibling paths, foreground hidden input, limited GUI-01 supervision, strict output and opt-in exclusive private redacted trace file, plus offline negative/fixture tests. Actual live TTY and GUI unverified; no live execution, real mapping, production dependency, service, hardware or privilege change. R48 CI pending. GUI-01–10 NOT_RUN; S28/P5/B2 unchanged.
+
+Next R49: verify R48 CI; review candidate and confirm actual VM prerequisites and separate GUI-01 operation/termination/evidence approval. If failure, repair same task first.

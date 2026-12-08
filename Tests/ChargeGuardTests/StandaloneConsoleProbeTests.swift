@@ -78,6 +78,15 @@ final class StandaloneConsoleProbeTests: XCTestCase {
         XCTAssertEqual(launchResult.0, 0, launchResult.1)
         XCTAssertEqual(launchResult.1.trimmingCharacters(in: .whitespacesAndNewlines),
             "launcher self-test ok")
+        // A syntactically complete live request must fail before input,
+        // build checks or observation when stdin is explicitly non-TTY.
+        let fakeDigest = String(repeating: "0", count: 64)
+        let deniedLive = try run(URL(fileURLWithPath: "/usr/bin/python3"),
+            ["-I", "-B", launcher.path, "--gui01-approved",
+             fakeDigest, fakeDigest, fakeDigest])
+        XCTAssertEqual(deniedLive.0, 2)
+        XCTAssertEqual(deniedLive.1.trimmingCharacters(in: .whitespacesAndNewlines),
+            "GUI-01 preflight rejected")
     }
 }
 #endif
