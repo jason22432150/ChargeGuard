@@ -6,6 +6,42 @@ import SystemConfiguration
 import Darwin
 import Dispatch
 
+private struct Invocation {
+    let run: UUID
+    let scenario: String
+    let seconds: Int
+
+    static func parse(_ args: [String]) -> Invocation? {
+        guard args.count == 4, args[0] == "--observe",
+              let run = UUID(uuidString: args[1]),
+              (1...10).map({ String(format: "GUI-%02d", $0) }).contains(args[2]),
+              let seconds = Int(args[3]), (1...120).contains(seconds) else { return nil }
+        return Invocation(run: run, scenario: args[2], seconds: seconds)
+    }
+}
+
+private struct UIDPair {
+    let a: uid_t
+    let b: uid_t
+
+    // Exactly two decimal ASCII fields, one space and a final newline.
+    // Reject trailing records, signs, leading zeroes, overflow and sentinels.
+    static func parse(_ bytes: [UInt8]) -> UIDPair? {
+        guard bytes.count <= 22, bytes.last == 10 else { return nil }
+        let fields = bytes.dropLast().split(separator: 32, omittingEmptySubsequences: false)
+        guard fields.count == 2 else { return nil }
+        func number(_ field: ArraySlice<UInt8>) -> uid_t? {
+            guard (1...10).contains(field.count),
+                  field.first != 48, field.allSatisfy({ (48...57).contains($0) }),
+                  let value = uid_t(String(decoding: field, as: UTF8.self)),
+                  value != 0, value != uid_t.max else { return nil }
+            return value
+        }
+        guard let a = number(fields[0]), let b = number(fields[1]), a != b else { return nil }
+        return UIDPair(a: a, b: b)
+    }
+}
+
 private struct Options {
     let run: UUID
     let scenario: String
@@ -13,14 +49,12 @@ private struct Options {
     let b: uid_t
     let seconds: Int
 
-    static func parse(_ args: [String]) -> Options? {
-        guard args.count == 6, args[0] == "--observe",
-              let run = UUID(uuidString: args[1]),
-              (1...10).map({ String(format: "GUI-%02d", $0) }).contains(args[2]),
-              let a = uid_t(args[3]), let b = uid_t(args[4]),
-              a != b, a != 0, b != 0, a != uid_t.max, b != uid_t.max,
-              let seconds = Int(args[5]), (1...120).contains(seconds) else { return nil }
-        return Options(run: run, scenario: args[2], a: a, b: b, seconds: seconds)
+    init(_ invocation: Invocation, _ pair: UIDPair) {
+        run = invocation.run
+        scenario = invocation.scenario
+        seconds = invocation.seconds
+        a = pair.a
+        b = pair.b
     }
 
     func alias(present: Bool, uid: uid_t) -> String {
@@ -121,6 +155,61 @@ private final class Cancellation: @unchecked Sendable {
 }
 
 private func monotonicUptime() -> Double { ProcessInfo.processInfo.systemUptime }
+
+// Accept a dedicated inherited anonymous pipe, not argv, env, or a path.
+// Ownership of the descriptor transfers to this function. No input is echoed.
+// Nonblocking reads and a short awake-time budget bound the handshake.
+private func readPair(fd: Int32, cancellation: Cancellation,
+                      budget: Double = 5) -> UIDPair? {
+    defer { _ = Darwin.close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0,
+          (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFIFO),
+          budget.isFinite, budget > 0, budget <= 5 else { return nil }
+    let flags = fcntl(fd, F_GETFL)
+    guard flags >= 0, (flags & O_ACCMODE) == O_RDONLY,
+          fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return nil }
+
+    func receive() -> UIDPair? {
+        let start = monotonicUptime()
+        var last = start
+        var bytes: [UInt8] = []
+        var chunk = [UInt8](repeating: 0, count: 23)
+        while !cancellation.cancelled {
+            let now = monotonicUptime()
+            guard now.isFinite, now >= last, now - start < budget else { return nil }
+            last = now
+            var item = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&item, 1, 50)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if ready == 0 { continue }
+            guard (item.revents & Int16(POLLERR | POLLNVAL)) == 0 else { return nil }
+            let count = chunk.withUnsafeMutableBytes {
+                Darwin.read(fd, $0.baseAddress, $0.count)
+            }
+            if count < 0 {
+                if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                return nil
+            }
+            let afterRead = monotonicUptime()
+            guard !cancellation.cancelled, afterRead.isFinite, afterRead >= last,
+                  afterRead - start < budget else { return nil }
+            last = afterRead
+            if count == 0 { return UIDPair.parse(bytes) }
+            guard bytes.count + count <= 22 else { return nil }
+            bytes.append(contentsOf: chunk.prefix(count))
+        }
+        return nil
+    }
+    let pair = receive()
+    // Restore inherited open-file-description flags before closing our fd.
+    guard fcntl(fd, F_SETFL, flags) == 0 else { return nil }
+    return pair
+}
+
 
 private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, Bool) {
     let trace = Trace(options, start: monotonicUptime())
@@ -230,18 +319,52 @@ private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, 
 }
 
 private func selfTest() -> Bool {
-    let args = ["--observe", "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4", "GUI-01", "12345", "12346", "120"]
-    guard let o = Options.parse(args),
-          Options.parse(Array(args.dropLast())) == nil,
-          Options.parse(Array(args.dropLast()) + ["121"]) == nil,
-          Options.parse(Array(args.prefix(4)) + ["12345", "120"]) == nil,
-          Options.parse(Array(args.prefix(2)) + ["bad", "12345", "12346", "120"]) == nil,
-          o.alias(present: true, uid: 12345) == "A",
+    let args = ["--observe", "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4", "GUI-01", "120"]
+    guard let invocation = Invocation.parse(args),
+          let pair = UIDPair.parse(Array("12345 12346\n".utf8)),
+          Invocation.parse(Array(args.dropLast())) == nil,
+          Invocation.parse(Array(args.dropLast()) + ["121"]) == nil,
+          Invocation.parse(Array(args.dropLast()) + ["12345", "12346", "120"]) == nil,
+          Invocation.parse(Array(args.prefix(2)) + ["bad", "120"]) == nil else { return false }
+    for invalid in ["", "12345 12346", "12345 12345\n", "0 1\n",
+                    "4294967295 1\n", "4294967296 1\n", "01 2\n",
+                    "+1 2\n", "1  2\n", "1 2\n3 4\n", "1\t2\n"] {
+        guard UIDPair.parse(Array(invalid.utf8)) == nil else { return false }
+    }
+    let o = Options(invocation, pair)
+    guard o.alias(present: true, uid: 12345) == "A",
           o.alias(present: true, uid: 12346) == "B",
           o.alias(present: true, uid: 12347) == "other",
           o.alias(present: false, uid: 12345) == "unknown",
           o.alias(present: true, uid: 0) == "unknown",
           o.alias(present: true, uid: uid_t.max) == "unknown" else { return false }
+    // Exercise the actual inherited-descriptor reader with synthetic bytes.
+    // The fixture transfers a duplicate read endpoint, then closes the writer.
+    func pipeFixture(_ text: String, cancelled: Bool = false) -> UIDPair? {
+        let pipe = Pipe()
+        let fd = dup(pipe.fileHandleForReading.fileDescriptor)
+        guard fd >= 0 else { return nil }
+        pipe.fileHandleForReading.closeFile()
+        pipe.fileHandleForWriting.write(Data(text.utf8))
+        pipe.fileHandleForWriting.closeFile()
+        let token = Cancellation()
+        if cancelled { token.request() }
+        return readPair(fd: fd, cancellation: token)
+    }
+    guard let fromPipe = pipeFixture("12345 12346\n"),
+          fromPipe.a == 12345, fromPipe.b == 12346,
+          pipeFixture("1 2\n3 4\n") == nil,
+          pipeFixture(String(repeating: "9", count: 23)) == nil,
+          pipeFixture("1 2\n", cancelled: true) == nil else { return false }
+    let stalled = Pipe()
+    let stalledFD = dup(stalled.fileHandleForReading.fileDescriptor)
+    guard stalledFD >= 0 else { return false }
+    let timedOut = readPair(fd: stalledFD, cancellation: Cancellation(), budget: 0.05)
+    stalled.fileHandleForReading.closeFile()
+    stalled.fileHandleForWriting.closeFile()
+    guard timedOut == nil else { return false }
+    let nullFD = open("/dev/null", O_RDONLY)
+    guard nullFD >= 0, readPair(fd: nullFD, cancellation: Cancellation()) == nil else { return false }
     let trace = Trace(o, start: 10)
     guard trace.append("start", now: 10), trace.hint(now: 11),
           trace.generation == 2 else { return false }
@@ -291,7 +414,7 @@ private func main() {
         print("self-test failed")
         exit(1)
     }
-    guard let options = Options.parse(args), getuid() != 0, getuid() == geteuid(),
+    guard let invocation = Invocation.parse(args), getuid() != 0, getuid() == geteuid(),
           isatty(STDIN_FILENO) == 1, tcgetpgrp(STDIN_FILENO) == getpgrp() else {
         // Never echo arguments, user paths or identifiers.
         fputs("invalid arguments or non-foreground/unprivileged context required\n", stderr)
@@ -307,7 +430,20 @@ private func main() {
         source.resume()
         return source
     }
+    // The launcher must supply a dedicated read-only pipe on fd 3.
+    // The old UID argv format is deliberately no longer supported.
+    guard let pair = readPair(fd: 3, cancellation: cancellation),
+          !cancellation.cancelled else {
+        fputs("private mapping unavailable\n", stderr)
+        exit(2)
+    }
+    let options = Options(invocation, pair)
     let (trace, success) = observe(options, cancellation: cancellation)
+    // After native cleanup, allow ordinary SIGINT/SIGTERM termination even
+    // if stdout blocks. A partial trace or signal exit is inconclusive.
+    signals.forEach { $0.cancel() }
+    signal(SIGINT, SIG_DFL)
+    signal(SIGTERM, SIG_DFL)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     do {

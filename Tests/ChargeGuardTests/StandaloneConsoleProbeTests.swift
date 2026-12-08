@@ -56,12 +56,19 @@ final class StandaloneConsoleProbeTests: XCTestCase {
         // Valid syntax with explicitly non-TTY stdin must fail before any
         // native subscription. These are synthetic identifiers, not accounts.
         let nonTTY = try run(binary, ["--observe",
-            "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4", "GUI-01", "12345", "12346", "1"])
+            "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4", "GUI-01", "1"])
         XCTAssertEqual(nonTTY.0, 2)
         XCTAssertEqual(nonTTY.1.trimmingCharacters(in: .whitespacesAndNewlines),
             "invalid arguments or non-foreground/unprivileged context required")
         XCTAssertFalse(nonTTY.1.contains("12345"))
         XCTAssertFalse(nonTTY.1.contains("12346"))
+        let legacy = try run(binary, ["--observe",
+            "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4", "GUI-01", "12345", "12346", "1"])
+        XCTAssertEqual(legacy.0, 2)
+        XCTAssertEqual(legacy.1.trimmingCharacters(in: .whitespacesAndNewlines),
+            "invalid arguments or non-foreground/unprivileged context required")
+        XCTAssertFalse(legacy.1.contains("12345"))
+        XCTAssertFalse(legacy.1.contains("12346"))
     }
 }
 #endif
