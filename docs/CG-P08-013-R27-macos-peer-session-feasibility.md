@@ -200,3 +200,9 @@ Swift shares the real JSONL encoder with a fixed synthetic trace mode, never cal
 Live readiness: still require approved environment/actions, private operator input, trusted reviewed executable/source/build provenance, live launcher with capture bounds and independent deadline/cancellation/cleanup semantics, descriptor inheritance review, and independent operator worksheet. The current stdin /dev/null and offline supervisor settings are unsuitable for live TTY observation. No production trust root selected; AC-008/017/030/033/035 partial, AC-023/032 blocked; GUI-01–10 NOT_RUN; S28/P5/B2 unchanged.
 
 Next CG-P08-013-R47: verify R46 CI and actual Swift-to-Python fixture; review the remaining live launcher and operator approval boundaries, then either prepare a narrowly scoped live candidate or identify the required owner decision. Do not treat further synthetic evidence as OS acceptance.
+
+## R47 — live diagnostic readiness and owner decision
+
+R46 commit `dfe9033e4a756c044752ac5715a62060bfdeea5d`, CI #159 / Run ID `48042876344` / Attempt 1 / Job ID `147396452632`: exact main push, 62 steps, 628 XCTest methods, 41 BAT-102 fixture methods and named cross-language standalone test passed, zero failures; all three digests recorded in [R47 readiness](CG-P08-013-R47-live-diagnostic-readiness.md).
+
+R47 consolidates verified offline evidence and remaining live gaps, proposes an owner-approved isolated-VM stable-A GUI-01 positive control only (30 seconds, no account/system/hardware changes), and defines R48 gated live launcher preparation. No live code/interface or owner-machine execution added. Owner environment/operation approval still absent. No production source, workflow or privilege changes. GUI-01–10 NOT_RUN; S28/P5/B2 unchanged. R47 documentation CI pending. R48 verifies R47 then prepares the narrow live launcher; live execution remains blocked until readiness and explicit approval.
