@@ -118,3 +118,13 @@ Critical limit: when A→B→A happens with no delivered hint or observable erro
 ### Next after R38
 
 CG-P08-013-R39: verify R38 CI and named tests, then reconcile the read-only evidence and prepare a bounded real macOS GUI multi-user observation protocol with independent ground truth, redacted traces, explicit stop criteria and required user approvals. Do not continue adding equivalent synthetic tests as substitutes for OS evidence. No service installation, root, actual account changes or hardware writes without separate approval.
+
+## R39 — verified R38 and GUI observation protocol
+
+R38 commit `44cf6dad81674cc352a59904db844766f865d33c`, CI #151 / Run ID `47983920817` / Attempt 1 / Job ID `147199590422`: main push, build-test succeeded; actual logs confirm 62 steps, 627 XCTest methods, 41 BAT-102 fixture methods, 20 NativeConsoleObservationTests, zero failures. All three R38 methods passed.
+
+[Bounded real macOS GUI observation protocol](CG-P08-013-R39-gui-observation-protocol.md) records the scenario matrix, independent operator ground truth, privacy boundaries, stop criteria and explicit approvals. Documentation only; no live GUI action, probe implementation, production source, workflow or privilege changes. S28/P5/B2 unchanged. R39 CI pending.
+
+### Next after R39
+
+CG-P08-013-R40: verify R39 CI, then prepare the standalone bounded read-only diagnostic probe and its compile/fixture checks. No live GUI scenario or system/account change without separate owner approval.
