@@ -5,12 +5,15 @@ account input, shell execution, files containing UID mappings, or services.
 """
 import errno
 import fcntl
+import json
+import math
 import os
 import select
 import signal
 import sys
 import threading
 import time
+import uuid
 
 
 def endpoint(fd):
@@ -186,7 +189,178 @@ def normal_exit(result, code, expected):
             and os.WEXITSTATUS(status) == code and data == expected)
 
 
+# Wire-format validation only. A candidate is NOT authenticated evidence,
+# proof of complete notifications, or an authorization decision.
+MAX_TRACE_BYTES = 512 * 1024
+MAX_TRACE_ROWS = 1024
+MAX_LINE_BYTES = 1024
+BASE_KEYS = {"run", "scenario", "instance", "sequence", "elapsed",
+             "event", "status", "truncated"}
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field")
+        result[key] = value
+    return result
+
+
+def reject_constant(_):
+    raise ValueError("nonfinite number")
+
+
+def canonical_uuid(value):
+    if type(value) is not str or len(value) != 36:
+        raise ValueError("invalid identifier")
+    parsed = uuid.UUID(value)
+    if value.lower() != str(parsed):
+        raise ValueError("invalid identifier")
+    return parsed
+
+
+def trace_candidate(result, expected_run, expected_scenario, seconds):
+    """Return only a boolean; never echo untrusted rows or identifiers.
+
+    Accept the complete durationReached subset of the Swift schema.
+    Cancelled, interrupted, failed or truncated runs are not candidates.
+    The caller must independently verify environment, binary, operator
+    ground truth and scope. No real-account launcher exists here.
+    """
+    try:
+        reason, status, data = result
+        if (reason != "exited" or type(status) is not int
+                or not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0
+                or type(data) is not bytes or not 0 < len(data) <= MAX_TRACE_BYTES
+                or not data.endswith(b"\n") or type(seconds) is not int
+                or not 1 <= seconds <= 120
+                or expected_scenario not in {"GUI-%02d" % n for n in range(1, 11)}):
+            return False
+        expected = canonical_uuid(expected_run)
+        lines = data[:-1].split(b"\n")
+        if not 5 <= len(lines) <= MAX_TRACE_ROWS or (len(lines) - 5) % 3:
+            return False
+        instance = None
+        previous = 0.0
+        generation = 1
+        for index, line in enumerate(lines):
+            if not 0 < len(line) <= MAX_LINE_BYTES:
+                return False
+            row = json.loads(line.decode("utf-8", errors="strict"),
+                             object_pairs_hook=unique_object,
+                             parse_constant=reject_constant)
+            if type(row) is not dict:
+                return False
+            if index == 0:
+                event = "start"
+            elif index == 1:
+                event = "subscriptionReady"
+            elif index == len(lines) - 2:
+                event = "stop"
+            elif index == len(lines) - 1:
+                event = "cleanup"
+            elif index == 2:
+                event = "snapshot"
+            else:
+                event = ("hint", "invalidation", "snapshot")[(index - 3) % 3]
+            terminal = event in ("stop", "cleanup")
+            keys = BASE_KEYS | (set() if terminal else {"generation"})
+            if event == "snapshot":
+                keys = keys | {"console"}
+            if set(row) != keys:
+                return False
+            current_instance = canonical_uuid(row["instance"])
+            if instance is None:
+                instance = current_instance
+            if (canonical_uuid(row["run"]) != expected
+                    or current_instance != instance
+                    or row["scenario"] != expected_scenario
+                    or type(row["sequence"]) is not int
+                    or row["sequence"] != index + 1
+                    or row["truncated"] is not False
+                    or row["event"] != event):
+                return False
+            elapsed = row["elapsed"]
+            if (type(elapsed) not in (int, float) or not math.isfinite(elapsed)
+                    or elapsed < previous
+                    or (not terminal and elapsed >= seconds)
+                    or (terminal and elapsed < seconds)):
+                return False
+            previous = elapsed
+            if event == "hint":
+                generation += 1
+            if not terminal and (type(row["generation"]) is not int
+                                 or row["generation"] != generation):
+                return False
+            if event == "snapshot":
+                alias = row["console"]
+                if alias not in ("A", "B", "other", "unknown"):
+                    return False
+                if row["status"] != ("unknown" if alias == "unknown" else "observed"):
+                    return False
+            elif row["status"] != ("durationReached" if event == "stop" else "ok"):
+                return False
+        return True
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return False
+
+
+def trace_self_test(probe):
+    # The positive wire fixture is emitted by the actual Swift encoder.
+    run = "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4"
+    result = supervise(probe, ["--trace-self-test"], b"")
+    if not trace_candidate(result, run, "GUI-01", 1):
+        return False
+    reason, status, data = result
+    rows = [json.loads(line) for line in data.splitlines()]
+
+    def check(raw, valid=False, why=reason, code=status):
+        return trace_candidate((why, code, raw), run, "GUI-01", 1) == valid
+
+    def encode(records):
+        return b"".join(json.dumps(row, separators=(",", ":")).encode() + b"\n"
+                        for row in records)
+
+    def changed(index, **fields):
+        copy = [dict(row) for row in rows]
+        copy[index].update(fields)
+        return encode(copy)
+
+    if not all(check(raw) for raw in (
+        data[:-1], data + b"\n", b"", b"x" * (MAX_TRACE_BYTES + 1),
+        b" " * MAX_LINE_BYTES + data,
+        b'{"run":"x","run":"y"}\n' + b"\n".join(data.splitlines()[1:]) + b"\n",
+        data.replace(b'"sequence":1', b'"sequence":1,"sequence":1', 1),
+        changed(0, sequence=True), changed(1, sequence=1),
+        changed(2, uid=12345), changed(2, console="private-user"),
+        changed(2, status="unknown"), changed(3, generation=1),
+        changed(4, elapsed=0), changed(2, elapsed=float("nan")),
+        changed(2, elapsed=float("inf")), changed(2, elapsed=True),
+        changed(3, instance="aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"),
+        changed(1, run="aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"),
+        changed(2, scenario="GUI-02"), changed(2, truncated=True),
+        changed(-2, status="cancelled"), changed(-2, elapsed=0.9),
+        changed(-1, status="failed"), changed(-1, generation=2),
+        encode(rows[:-1]), encode(rows[:3] + rows[4:]),
+        encode(rows[:3] + [rows[4], rows[3]] + rows[5:]),
+        data.replace(b'"console":"A"', b'"console":"\xff"', 1),
+    )):
+        return False
+    if not check(changed(2, console="unknown", status="unknown"), valid=True):
+        return False
+    if not check(data, why="timeout") or not check(data, why="outputLimit"):
+        return False
+    if not check(data, code=1 << 8) or not check(data, code=signal.SIGTERM):
+        return False
+    if trace_candidate(result, run, "GUI-02", 1) or trace_candidate(result, run, "GUI-01", 2):
+        return False
+    return True
+
+
 def self_test(probe):
+    if not trace_self_test(probe):
+        return False
     if not normal_exit(supervise(probe, ["--mapping-self-test"], b"12345 12346\n"),
                        0, b"mapping fixture ok\n"):
         return False

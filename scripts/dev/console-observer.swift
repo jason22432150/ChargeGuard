@@ -406,6 +406,34 @@ private func selfTest() -> Bool {
     return true
 }
 
+private func emitTrace(_ trace: Trace) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    for row in trace.rows {
+        let data = try encoder.encode(row)
+        try FileHandle.standardOutput.write(contentsOf: data + Data([10]))
+    }
+}
+
+// Deterministic wire-format fixture; no system/session observation.
+private func traceSelfTest() -> Bool {
+    guard let invocation = Invocation.parse(["--observe",
+        "a18f7b14-01d0-4e7b-9f65-bb203fce8fe4", "GUI-01", "1"]),
+        let pair = UIDPair.parse(Array("12345 12346\n".utf8)) else { return false }
+    let trace = Trace(Options(invocation, pair), start: 10)
+    guard trace.append("start", now: 10),
+          trace.append("subscriptionReady", now: 10.01),
+          trace.append("snapshot", status: "observed", console: "A", now: 10.1),
+          trace.hint(now: 10.2),
+          trace.append("snapshot", status: "observed", console: "B", now: 10.3)
+          else { return false }
+    trace.invalidate()
+    guard trace.append("stop", status: "durationReached", now: 11, terminal: true),
+          trace.append("cleanup", now: 11.1, terminal: true) else { return false }
+    do { try emitTrace(trace); return true }
+    catch { return false }
+}
+
 // Keep private implementation types local to the entry point.
 private func main() {
     let args = Array(CommandLine.arguments.dropFirst())
@@ -413,6 +441,10 @@ private func main() {
         if selfTest() { print("self-test ok"); exit(0) }
         print("self-test failed")
         exit(1)
+    }
+    if args == ["--trace-self-test"] {
+        guard getuid() != 0, getuid() == geteuid() else { exit(2) }
+        exit(traceSelfTest() ? 0 : 1)
     }
     // Offline IPC fixture: no observation, only fixed synthetic mapping.
     // No UID or input payload is returned even on failure.
@@ -456,15 +488,10 @@ private func main() {
     signals.forEach { $0.cancel() }
     signal(SIGINT, SIG_DFL)
     signal(SIGTERM, SIG_DFL)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
     do {
         // Buffer only the bounded, redacted trace; no local files or network.
         // Logout/forced exit before normal completion may lose the entire trace.
-        for row in trace.rows {
-            let data = try encoder.encode(row)
-            try FileHandle.standardOutput.write(contentsOf: data + Data([10]))
-        }
+        try emitTrace(trace)
     } catch {
         fputs("trace output failed\n", stderr)
         exit(1)
