@@ -414,6 +414,18 @@ private func main() {
         print("self-test failed")
         exit(1)
     }
+    // Offline IPC fixture: no observation, only fixed synthetic mapping.
+    // No UID or input payload is returned even on failure.
+    if args == ["--mapping-self-test"] {
+        guard getuid() != 0, getuid() == geteuid(),
+              let pair = readPair(fd: 3, cancellation: Cancellation()),
+              pair.a == 12345, pair.b == 12346 else {
+            fputs("mapping fixture rejected\n", stderr)
+            exit(2)
+        }
+        print("mapping fixture ok")
+        exit(0)
+    }
     guard let invocation = Invocation.parse(args), getuid() != 0, getuid() == geteuid(),
           isatty(STDIN_FILENO) == 1, tcgetpgrp(STDIN_FILENO) == getpgrp() else {
         // Never echo arguments, user paths or identifiers.

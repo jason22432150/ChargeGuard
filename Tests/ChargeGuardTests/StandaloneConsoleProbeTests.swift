@@ -69,6 +69,12 @@ final class StandaloneConsoleProbeTests: XCTestCase {
             "invalid arguments or non-foreground/unprivileged context required")
         XCTAssertFalse(legacy.1.contains("12345"))
         XCTAssertFalse(legacy.1.contains("12346"))
+        let launcher = root.appendingPathComponent("scripts/dev/console-observer-launcher.py")
+        let launchResult = try run(URL(fileURLWithPath: "/usr/bin/python3"),
+            ["-I", "-B", launcher.path, "--self-test", binary.path])
+        XCTAssertEqual(launchResult.0, 0, launchResult.1)
+        XCTAssertEqual(launchResult.1.trimmingCharacters(in: .whitespacesAndNewlines),
+            "launcher self-test ok")
     }
 }
 #endif
