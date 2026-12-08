@@ -110,10 +110,10 @@ private final class Cancellation: @unchecked Sendable {
     }
 }
 
-private func clock() -> Double { ProcessInfo.processInfo.systemUptime }
+private func monotonicUptime() -> Double { ProcessInfo.processInfo.systemUptime }
 
 private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, Bool) {
-    let trace = Trace(options, start: clock())
+    let trace = Trace(options, start: monotonicUptime())
     let hints = Hints()
     var context = SCDynamicStoreContext(version: 0,
         info: Unmanaged.passUnretained(hints).toOpaque(),
@@ -133,10 +133,10 @@ private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, 
     let deadline = trace.start + Double(options.seconds)
 
     func sample(_ store: SCDynamicStore) -> Bool {
-        guard trace.hasSpace, !cancellation.cancelled, clock() < deadline else { return false }
+        guard trace.hasSpace, !cancellation.cancelled, monotonicUptime() < deadline else { return false }
         var uid = uid_t.max
         let present = SCDynamicStoreCopyConsoleUser(store, &uid, nil) != nil
-        let now = clock()
+        let now = monotonicUptime()
         guard now.isFinite, now < deadline, !cancellation.cancelled else { return false }
         let alias = options.alias(present: present, uid: uid)
         return trace.append("snapshot", status: alias == "unknown" ? "unknown" : "observed",
@@ -144,7 +144,7 @@ private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, 
     }
 
     func run() {
-        guard trace.append("start", now: clock()) else { stop = "invalidClock"; return }
+        guard trace.append("start", now: monotonicUptime()) else { stop = "invalidClock"; return }
         guard !cancellation.cancelled else { stop = "cancelled"; success = true; return }
         guard let created = SCDynamicStoreCreate(nil,
             "ChargeGuard.DevConsoleObserver" as CFString, callback, &context) else { return }
@@ -155,25 +155,25 @@ private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, 
         guard CFRunLoopSourceIsValid(made) else { return }
         CFRunLoopAddSource(loop, made, mode)
         guard CFRunLoopContainsSource(loop, made, mode) else { return }
-        guard trace.append("subscriptionReady", now: clock()) else { stop = "invalidClock"; return }
+        guard trace.append("subscriptionReady", now: monotonicUptime()) else { stop = "invalidClock"; return }
         guard sample(created) else { stop = "sampleInterrupted"; return }
         while true {
             if cancellation.cancelled { stop = "cancelled"; success = true; return }
             if !trace.hasSpace { trace.markLimit(); stop = "eventLimit"; return }
-            let remaining = deadline - clock()
+            let remaining = deadline - monotonicUptime()
             guard remaining.isFinite else { stop = "invalidClock"; return }
             if remaining <= 0 { stop = "durationReached"; success = true; return }
             let result = CFRunLoopRunInMode(mode, min(remaining, 0.1), true)
             if result == .finished || result == .stopped {
                 trace.invalidate()
-                trace.append("gap", status: "runLoopEnded", now: clock())
+                trace.append("gap", status: "runLoopEnded", now: monotonicUptime())
                 stop = "runLoopEnded"
                 return
             }
             if cancellation.cancelled { stop = "cancelled"; success = true; return }
             if hints.pending {
                 hints.pending = false
-                guard trace.hint(now: clock()), sample(created) else {
+                guard trace.hint(now: monotonicUptime()), sample(created) else {
                     if !trace.hasSpace { trace.markLimit(); stop = "eventLimit" }
                     else { stop = "sampleInterrupted" }
                     return
@@ -197,9 +197,9 @@ private func observe(_ options: Options, cancellation: Cancellation) -> (Trace, 
     source = nil
     store = nil
     withExtendedLifetime(hints) {}
-    let stopped = trace.append("stop", status: stop, now: clock(), terminal: true)
+    let stopped = trace.append("stop", status: stop, now: monotonicUptime(), terminal: true)
     let cleaned = trace.append("cleanup", status: cleanupOK ? "ok" : "failed",
-                               now: clock(), terminal: true)
+                               now: monotonicUptime(), terminal: true)
     return (trace, success && cleanupOK && stopped && cleaned && !trace.truncated)
 }
 
@@ -244,41 +244,46 @@ private func selfTest() -> Bool {
     return true
 }
 
-let args = Array(CommandLine.arguments.dropFirst())
-if args == ["--self-test"] {
-    if selfTest() { print("self-test ok"); exit(0) }
-    print("self-test failed")
-    exit(1)
-}
-guard let options = Options.parse(args), getuid() != 0, getuid() == geteuid(),
-      isatty(STDIN_FILENO) == 1, tcgetpgrp(STDIN_FILENO) == getpgrp() else {
-    // Never echo arguments, user paths or identifiers.
-    fputs("invalid arguments or non-foreground/unprivileged context required\n", stderr)
-    exit(2)
-}
-let cancellation = Cancellation()
-let queue = DispatchQueue(label: "ChargeGuard.DevConsoleObserver.cancel")
-signal(SIGINT, SIG_IGN)
-signal(SIGTERM, SIG_IGN)
-let signals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
-    let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
-    source.setEventHandler { cancellation.request() }
-    source.resume()
-    return source
-}
-let (trace, success) = observe(options, cancellation: cancellation)
-let encoder = JSONEncoder()
-encoder.outputFormatting = [.sortedKeys]
-do {
-    // Buffer only the bounded, redacted trace; no local files or network.
-    // Logout/forced exit before normal completion may lose the entire trace.
-    for row in trace.rows {
-        let data = try encoder.encode(row)
-        try FileHandle.standardOutput.write(contentsOf: data + Data([10]))
+// Keep private implementation types local to the entry point.
+private func main() {
+    let args = Array(CommandLine.arguments.dropFirst())
+    if args == ["--self-test"] {
+        if selfTest() { print("self-test ok"); exit(0) }
+        print("self-test failed")
+        exit(1)
     }
-} catch {
-    fputs("trace output failed\n", stderr)
-    exit(1)
+    guard let options = Options.parse(args), getuid() != 0, getuid() == geteuid(),
+          isatty(STDIN_FILENO) == 1, tcgetpgrp(STDIN_FILENO) == getpgrp() else {
+        // Never echo arguments, user paths or identifiers.
+        fputs("invalid arguments or non-foreground/unprivileged context required\n", stderr)
+        exit(2)
+    }
+    let cancellation = Cancellation()
+    let queue = DispatchQueue(label: "ChargeGuard.DevConsoleObserver.cancel")
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let signals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
+        let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
+        source.setEventHandler { cancellation.request() }
+        source.resume()
+        return source
+    }
+    let (trace, success) = observe(options, cancellation: cancellation)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    do {
+        // Buffer only the bounded, redacted trace; no local files or network.
+        // Logout/forced exit before normal completion may lose the entire trace.
+        for row in trace.rows {
+            let data = try encoder.encode(row)
+            try FileHandle.standardOutput.write(contentsOf: data + Data([10]))
+        }
+    } catch {
+        fputs("trace output failed\n", stderr)
+        exit(1)
+    }
+    withExtendedLifetime(signals) {}
+    exit(success ? 0 : 1)
 }
-withExtendedLifetime(signals) {}
-exit(success ? 0 : 1)
+
+main()

@@ -138,3 +138,11 @@ See [R39 protocol, R40 appendix](CG-P08-013-R39-gui-observation-protocol.md#r40-
 ### Next after R40
 
 CG-P08-013-R41: verify R40 CI and the standalone test, then review the diagnostic candidate's evidence/termination paths and provenance before any live test approval.
+
+## R41 — standalone probe compilation repair
+
+R40 commit `b9708545b17813c13f3ac9686fd128d839e25bde`, CI #153 / Run ID `48005864815` / Attempt 1 / Job ID `147271799067`: main push, Build succeeded; Unit tests failed, 628 XCTest methods executed with 1 failure. The standalone probe compiler failed in testStandaloneProbeCompilesAndOfflineSelfTests. Actual diagnostics: lines 259/269 inferred top-level constants exposed private Cancellation/Trace types; line 139 ambiguous clock() against Darwin.clock(). Later required CI checks were skipped, so R40 is not verified and its self-test did not run.
+
+R41 moves the executable entry-point logic into a private main() function, keeping implementation types local without widening visibility, and renames the monotonic uptime helper and every call to monotonicUptime(). No intended change to observation, cancellation, data collection, output, tests, deployment target or permissions. Existing compile and offline self-test gate remains mandatory. No live GUI observation or hardware action executed. The broader evidence/termination/provenance review is deferred until this repair's own CI and named test pass. R41 CI pending. S28/P5/B2 unchanged.
+
+Next CG-P08-013-R42: verify R41 CI and standalone self-test, then resume the deferred evidence/termination/provenance review. If CI fails, repair the same task before proceeding.
