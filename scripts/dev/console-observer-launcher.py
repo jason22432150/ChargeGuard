@@ -105,10 +105,15 @@ def terminate_owned(pid):
 
 
 def foreground_tty():
-    return (sys.platform == "darwin" and os.getuid() != 0
-            and os.getuid() == os.geteuid()
-            and all(os.isatty(fd) for fd in (0, 1, 2))
-            and os.tcgetpgrp(0) == os.getpgrp())
+    try:
+        return (sys.platform == "darwin" and os.getuid() != 0
+                and os.getuid() == os.geteuid()
+                and all(os.isatty(fd) for fd in (0, 1, 2))
+                and os.tcgetpgrp(0) == os.getpgrp())
+    except OSError:
+        # The terminal can disappear between isatty and tcgetpgrp.
+        # Reject without a traceback or local path.
+        return False
 
 
 def supervise(executable, args, mapping, timeout=3.0, cap=4096,
@@ -449,11 +454,18 @@ def private_mapping(cancelled):
     hidden[6][termios.VMIN] = 0
     hidden[6][termios.VTIME] = 0
     data = bytearray()
+    deadline = time.monotonic() + 30
     try:
         termios.tcsetattr(0, termios.TCSAFLUSH, hidden)
+        # Confirm the kernel's effective echo/canonical settings before
+        # requesting any private input. No echoed fallback is permitted.
+        effective = termios.tcgetattr(0)
+        if effective[3] & (termios.ECHO | termios.ECHONL | termios.ICANON):
+            return None
+        if cancelled() or time.monotonic() >= deadline or not foreground_tty():
+            return None
         print("Enter A UID, one space, B UID, then Return (hidden, 30s).",
               file=sys.stderr, flush=True)
-        deadline = time.monotonic() + 30
         while not cancelled():
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not foreground_tty():
@@ -461,7 +473,8 @@ def private_mapping(cancelled):
             if not select.select([0], [], [], min(remaining, 0.1))[0]:
                 continue
             part = os.read(0, 1)
-            if not part or len(data) >= 22:
+            if (cancelled() or time.monotonic() >= deadline
+                    or not foreground_tty() or not part or len(data) >= 22):
                 return None
             data.extend(part)
             if part == b"\n":
@@ -471,8 +484,10 @@ def private_mapping(cancelled):
                 return None
         return None
     finally:
-        termios.tcsetattr(0, termios.TCSAFLUSH, original)
-        data[:] = b"\0" * len(data)
+        try:
+            termios.tcsetattr(0, termios.TCSAFLUSH, original)
+        finally:
+            data[:] = b"\0" * len(data)
         print("", file=sys.stderr, flush=True)
 
 
@@ -555,6 +570,15 @@ def live_gui01(args):
 def live_preflight_self_test():
     # Only synthetic file contents and UIDs; no actual terminal input,
     # account lookup, native observation, or invocation of live mode.
+    from unittest.mock import patch
+    # Force the isatty/tcgetpgrp race without an actual foreground terminal.
+    with patch.object(sys, "platform", "darwin"), \
+            patch.object(os, "getuid", return_value=12345), \
+            patch.object(os, "geteuid", return_value=12345), \
+            patch.object(os, "isatty", return_value=True), \
+            patch.object(os, "tcgetpgrp", side_effect=OSError("synthetic")):
+        if foreground_tty():
+            return False
     if not valid_mapping(b"12345 12346\n", 12345):
         return False
     for bad in (b"", b"12346 12345\n", b"12345 12345\n",
