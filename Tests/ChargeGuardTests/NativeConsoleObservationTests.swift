@@ -165,6 +165,66 @@ final class NativeConsoleObservationTests: XCTestCase {
         XCTAssertEqual(slow.calls, ["register", "clock", "sample", "clock", "clear"])
     }
 
+
+    // R36: synchronous diagnostic-only model; no authorization or OS callback wiring.
+    private struct DiagnosticEvidence {
+        let observation: Observation
+        let generation: UInt64
+        let sampledAt: TimeInterval
+    }
+
+    private func currentDiagnostic(_ evidence: DiagnosticEvidence, generation: UInt64,
+                                   now: TimeInterval, maxAge: TimeInterval) -> Observation {
+        guard evidence.generation == generation,
+              evidence.sampledAt.isFinite, evidence.sampledAt >= 0,
+              now.isFinite, now >= evidence.sampledAt,
+              maxAge.isFinite, maxAge >= 0,
+              now - evidence.sampledAt <= maxAge else { return .unknown }
+        return evidence.observation
+    }
+
+    func testDiagnosticEvidenceExpiresAfterReturn() {
+        let evidence = DiagnosticEvidence(observation: simulateSnapshot().observation,
+                                          generation: 1, sampledAt: 11)
+        XCTAssertEqual(currentDiagnostic(evidence, generation: 1, now: 12, maxAge: 1), .uid(501))
+        XCTAssertEqual(currentDiagnostic(evidence, generation: 1, now: 12.001, maxAge: 1), .unknown)
+        for invalid in [TimeInterval.nan, .infinity, 10] {
+            XCTAssertEqual(currentDiagnostic(evidence, generation: 1, now: invalid, maxAge: 1), .unknown)
+        }
+        for invalid in [TimeInterval.nan, .infinity, -1] {
+            XCTAssertEqual(currentDiagnostic(evidence, generation: 1, now: 11, maxAge: invalid), .unknown)
+        }
+    }
+
+    func testDiagnosticGenerationRejectsOldEvidenceEvenWhenUIDReturns() {
+        let first = DiagnosticEvidence(observation: simulateSnapshot().observation,
+                                       generation: 1, sampledAt: 11)
+        let second = DiagnosticEvidence(observation: simulateSnapshot(uid: 502).observation,
+                                        generation: 2, sampledAt: 11)
+        let third = DiagnosticEvidence(observation: simulateSnapshot().observation,
+                                       generation: 3, sampledAt: 11)
+        XCTAssertEqual(currentDiagnostic(first, generation: 1, now: 11, maxAge: 1), .uid(501))
+        XCTAssertEqual(currentDiagnostic(first, generation: 2, now: 11, maxAge: 1), .unknown)
+        XCTAssertEqual(currentDiagnostic(second, generation: 2, now: 11, maxAge: 1), .uid(502))
+        XCTAssertEqual(currentDiagnostic(first, generation: 3, now: 11, maxAge: 1), .unknown)
+        XCTAssertEqual(currentDiagnostic(second, generation: 3, now: 11, maxAge: 1), .unknown)
+        XCTAssertEqual(currentDiagnostic(third, generation: 3, now: 11, maxAge: 1), .uid(501))
+    }
+
+    func testDiagnosticTransitionRequiresFreshKnownSample() {
+        let old = DiagnosticEvidence(observation: simulateSnapshot().observation,
+                                     generation: 1, sampledAt: 11)
+        XCTAssertEqual(currentDiagnostic(old, generation: 2, now: 11, maxAge: 1), .unknown)
+        for observation in [simulateSnapshot(present: false).observation,
+                            simulateSnapshot(clearOK: false).observation] {
+            let refreshed = DiagnosticEvidence(observation: observation, generation: 2, sampledAt: 11)
+            XCTAssertEqual(currentDiagnostic(refreshed, generation: 2, now: 11, maxAge: 1), .unknown)
+        }
+        let fresh = DiagnosticEvidence(observation: simulateSnapshot().observation,
+                                       generation: 2, sampledAt: 11)
+        XCTAssertEqual(currentDiagnostic(fresh, generation: 2, now: 11, maxAge: 1), .uid(501))
+    }
+
     // Test-only seam shared by the native probe and deterministic fault fixtures.
     private enum ProbeFailure: String, Hashable {
         case registration, creation, invalidSource, installation

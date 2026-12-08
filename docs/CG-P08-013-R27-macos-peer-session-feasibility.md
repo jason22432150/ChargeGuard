@@ -86,3 +86,13 @@ The duration check covers only the observed sampling interval, not event freshne
 ### Next after R35
 
 CG-P08-013-R36: verify R35 CI and named tests, then review the observation-generation and invalidation contract for a deterministic test-only fixture covering stale evidence after return and transition signals, without selecting a production trust root or enabling mutation.
+
+## R36 — diagnostic evidence generation fixture
+
+R35 commit `713a7c80a418e02995971caaf2ef88144ba1d1e9`, CI #148 / Run ID `47882956322` / Attempt 1 / Job ID `146852316924`: build-test succeeded; actual logs confirm 617 XCTest methods, 41 BAT-102 fixture methods and all ten NativeConsoleObservationTests, zero failures.
+
+Three new test-only methods exercise age after sampling, invalid clock/budget, generation mismatch including A-B-A UID recurrence, and unknown/failed-refresh evidence. Generation values and clock budget are injected fixture inputs; the model does not implement a generation producer, actual callback delivery, concurrency, persistent rollback protection or authentication. No production source, hardware, privilege or workflow changes. S28/P5/B2 unchanged. R36 CI pending.
+
+### Next after R36
+
+CG-P08-013-R37: verify R36 CI and named tests, then review transition-during-sampling and generation producer failure cases in a deterministic diagnostic-only fixture.
