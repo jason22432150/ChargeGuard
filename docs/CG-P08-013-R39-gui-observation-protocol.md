@@ -61,3 +61,14 @@ If the observer runs in A and is suspended/terminated by FUS/logout, record that
 ## 6. Next
 
 R40: after R39 CI, review and implement a minimal standalone bounded diagnostic probe under a development/test-only path with no production dependencies, strict redaction, explicit cancellation and cleanup, and compile/fixture checks. If it cannot meet those boundaries, document the limitation instead. Do not execute GUI scenarios or change accounts without separate owner approval. No need to choose a production trust root for this preparatory work.
+
+
+## R40 — standalone development probe implementation
+
+R39 commit `8eb1883c840455baffaf8f2a0cd81eb6caf649d1`, CI #152 / Run ID `48003540702` / Attempt 1 / Job ID `147264161199`: main push, build-test succeeded; 62 steps, 627 XCTest methods, 41 BAT-102 fixture methods, 20 NativeConsoleObservationTests, zero failures. Actual runner logs confirm the checkout SHA.
+
+The standalone source is [scripts/dev/console-observer.swift](../scripts/dev/console-observer.swift). It is outside Package.swift product targets; imports only public system frameworks and has no production modules or mutation entry point. The existing XCTest suite compiles it for macOS 13 deployment target on the runner architecture and runs only offline self-test and invalid-argument checks. CI does not execute live observation. No workflow changes.
+
+Candidate interface (not approval or instruction to execute live): --observe RUN_UUID GUI-XX UID_A UID_B SECONDS, explicit foreground unprivileged TTY; 1–120 seconds. No arguments are echoed. The console key subscription is established before sampling; delivered hints invalidate the prior generation and trigger a reread. Trace records are limited to 1024 including terminal records; fixed aliases, UUID correlation and relative time only. SIGINT/SIGTERM requests cancellation on a separate queue; the loop checks between bounded waits. Cleanup removes and invalidates its own source and clears its subscription. Trace is buffered and emitted as JSONL after cleanup; no files or network inside the probe. An operator-approved private output destination and separate deadline are needed; blocked stdout, logout, forced termination or suspension can prevent complete output. The probe does not independently observe wake or background logout; sleep/wake and silent gaps need operator corroboration. No guarantee of continuity, callback delivery, generation authenticity or atomic concurrent observation. GUI-01–10 remain NOT_RUN. R40 compile/self-test CI pending; review exact code, redaction and cancellation limitations before any live approval.
+
+Next R41: verify R40 CI and named standalone test, then audit the diagnostic trace and stop/failure paths against this protocol, including actual wake/gap limitations and reviewable build provenance. No GUI actions, account changes, privilege or hardware writes without separate approval.

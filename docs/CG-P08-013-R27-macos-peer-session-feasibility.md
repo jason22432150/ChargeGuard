@@ -128,3 +128,13 @@ R38 commit `44cf6dad81674cc352a59904db844766f865d33c`, CI #151 / Run ID `4798392
 ### Next after R39
 
 CG-P08-013-R40: verify R39 CI, then prepare the standalone bounded read-only diagnostic probe and its compile/fixture checks. No live GUI scenario or system/account change without separate owner approval.
+
+## R40 — standalone development-only observation candidate
+
+R39 CI #152 / Run ID `48003540702` / Attempt 1 / Job ID `147264161199`: 62 steps, 627 XCTest methods, 41 BAT-102 fixture methods and 20 NativeConsoleObservationTests passed at exact commit `8eb1883c840455baffaf8f2a0cd81eb6caf649d1`.
+
+See [R39 protocol, R40 appendix](CG-P08-013-R39-gui-observation-protocol.md#r40--standalone-development-probe-implementation). R40 adds isolated source and a compile/offline-self-test XCTest. No live observer scenario, production source, Package.swift product, workflow, privilege or hardware changes. S28/P5/B2 unchanged. R40 CI pending.
+
+### Next after R40
+
+CG-P08-013-R41: verify R40 CI and the standalone test, then review the diagnostic candidate's evidence/termination paths and provenance before any live test approval.
