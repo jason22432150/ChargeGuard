@@ -106,3 +106,15 @@ Four new test-only methods model an in-memory optional generation counter and a 
 ### Next after R37
 
 CG-P08-013-R38: verify R37 CI and named tests, then review observer restart and missed/coalesced transition limitations; distinguish deterministic fixture coverage from actual OS session evidence. Do not select a production trust root or enable mutation without approval.
+
+## R38 — observer epoch, delivered hints and known gaps
+
+R37 commit `a5ecc097957e1a82c409d7560119703a5fd2cb79`, CI #150 / Run ID `47979131973` / Attempt 1 / Job ID `147183887251`: push on main, build-test succeeded; all 62 steps, 624 XCTest methods, 41 BAT-102 fixture methods and 17 NativeConsoleObservationTests passed, zero failures. Actual runner logs confirm the four R37 methods and exact checked-out SHA.
+
+R38 adds three deterministic test-only cases: a new observer epoch with repeated UID/counter rejects old evidence, one delivered coalesced hint invalidates prior evidence without reconstructing transition count or order, and an explicitly detected observation gap invalidates the producer until a fresh epoch and known sample. Process-local object identity is a fixture boundary only, not a proposed persistent or cross-process trust root. A fresh diagnostic sample is not authorization.
+
+Critical limit: when A→B→A happens with no delivered hint or observable error, the same UID, epoch and generation may be indistinguishable from no transition. Neither the existing age budget nor these tests establish event completeness. A known gap can be rejected; an undetected gap cannot be inferred from these inputs. A coalesced console hint does not identify a background logout or its affected session. Do not treat UID equality, callback registration or a short polling interval as authenticated freshness. No production source, workflow, privileges or hardware changes. S28/P5/B2 unchanged; AC-008/017 remain P, AC-023/032 remain B. R38 CI pending.
+
+### Next after R38
+
+CG-P08-013-R39: verify R38 CI and named tests, then reconcile the read-only evidence and prepare a bounded real macOS GUI multi-user observation protocol with independent ground truth, redacted traces, explicit stop criteria and required user approvals. Do not continue adding equivalent synthetic tests as substitutes for OS evidence. No service installation, root, actual account changes or hardware writes without separate approval.

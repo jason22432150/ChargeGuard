@@ -326,6 +326,89 @@ final class NativeConsoleObservationTests: XCTestCase {
         }
     }
 
+    // R38: process-local object identity is only a deterministic fixture
+    // boundary. It is not a durable epoch, a trusted OS session, or a nonce.
+    private final class FixtureObserverEpoch {}
+
+    private struct ObserverDiagnostic {
+        let epoch: FixtureObserverEpoch
+        let evidence: DiagnosticEvidence
+    }
+
+    private func readObserverDiagnostic(
+        _ value: ObserverDiagnostic, epoch: FixtureObserverEpoch?,
+        generation: UInt64?, now: TimeInterval, maxAge: TimeInterval
+    ) -> Observation {
+        guard let epoch = epoch, value.epoch === epoch,
+              let generation = generation else { return .unknown }
+        return currentDiagnostic(value.evidence, generation: generation,
+                                 now: now, maxAge: maxAge)
+    }
+
+    func testObserverRestartRejectsEvidenceEvenWhenGenerationAndUIDRepeat() throws {
+        let firstEpoch = FixtureObserverEpoch()
+        let restartedEpoch = FixtureObserverEpoch()
+        let firstProducer = FixtureGeneration()
+        let restartedProducer = FixtureGeneration()
+        let old = ObserverDiagnostic(epoch: firstEpoch, evidence: try XCTUnwrap(
+            captureDiagnostic(generation: { firstProducer.current },
+                snapshot: { simulateSnapshot().observation }, sampledAt: 11)))
+        let fresh = ObserverDiagnostic(epoch: restartedEpoch, evidence: try XCTUnwrap(
+            captureDiagnostic(generation: { restartedProducer.current },
+                snapshot: { simulateSnapshot().observation }, sampledAt: 11)))
+        XCTAssertEqual(old.evidence.generation, fresh.evidence.generation)
+        XCTAssertEqual(old.evidence.observation, fresh.evidence.observation)
+        XCTAssertEqual(readObserverDiagnostic(old, epoch: firstEpoch,
+            generation: firstProducer.current, now: 11, maxAge: 1), .uid(501))
+        XCTAssertEqual(readObserverDiagnostic(old, epoch: nil,
+            generation: nil, now: 11, maxAge: 1), .unknown)
+        XCTAssertEqual(readObserverDiagnostic(old, epoch: restartedEpoch,
+            generation: restartedProducer.current, now: 11, maxAge: 1), .unknown)
+        XCTAssertEqual(readObserverDiagnostic(fresh, epoch: restartedEpoch,
+            generation: restartedProducer.current, now: 11, maxAge: 1), .uid(501))
+    }
+
+    func testObservedCoalescedHintInvalidatesEvidenceWithoutCountingTransitions() throws {
+        let epoch = FixtureObserverEpoch()
+        var producer = FixtureGeneration()
+        let old = ObserverDiagnostic(epoch: epoch, evidence: try XCTUnwrap(
+            captureDiagnostic(generation: { producer.current },
+                snapshot: { simulateSnapshot().observation }, sampledAt: 11)))
+        // A delivered hint may represent multiple transitions. Do not infer
+        // their count, order, affected UID, or logout from this fixture.
+        producer.transition()
+        XCTAssertEqual(readObserverDiagnostic(old, epoch: epoch,
+            generation: producer.current, now: 11, maxAge: 1), .unknown)
+        let fresh = ObserverDiagnostic(epoch: epoch, evidence: try XCTUnwrap(
+            captureDiagnostic(generation: { producer.current },
+                snapshot: { simulateSnapshot().observation }, sampledAt: 11)))
+        XCTAssertEqual(readObserverDiagnostic(fresh, epoch: epoch,
+            generation: producer.current, now: 11, maxAge: 1), .uid(501))
+    }
+
+    func testKnownObserverGapRejectsLateEvidenceUntilNewEpochAndSample() throws {
+        let epoch = FixtureObserverEpoch()
+        var producer = FixtureGeneration()
+        let old = ObserverDiagnostic(epoch: epoch, evidence: try XCTUnwrap(
+            captureDiagnostic(generation: { producer.current },
+                snapshot: { simulateSnapshot().observation }, sampledAt: 11)))
+        producer.invalidate() // Explicitly detected gap, not silent event loss.
+        producer.transition()
+        XCTAssertEqual(readObserverDiagnostic(old, epoch: epoch,
+            generation: producer.current, now: 11, maxAge: 1), .unknown)
+        XCTAssertNil(captureDiagnostic(generation: { producer.current },
+            snapshot: { simulateSnapshot().observation }, sampledAt: 11))
+        let restartedEpoch = FixtureObserverEpoch()
+        let restarted = FixtureGeneration()
+        XCTAssertEqual(readObserverDiagnostic(old, epoch: restartedEpoch,
+            generation: restarted.current, now: 11, maxAge: 1), .unknown)
+        let fresh = ObserverDiagnostic(epoch: restartedEpoch, evidence: try XCTUnwrap(
+            captureDiagnostic(generation: { restarted.current },
+                snapshot: { simulateSnapshot().observation }, sampledAt: 11)))
+        XCTAssertEqual(readObserverDiagnostic(fresh, epoch: restartedEpoch,
+            generation: restarted.current, now: 11, maxAge: 1), .uid(501))
+    }
+
     // Test-only seam shared by the native probe and deterministic fault fixtures.
     private enum ProbeFailure: String, Hashable {
         case registration, creation, invalidSource, installation
